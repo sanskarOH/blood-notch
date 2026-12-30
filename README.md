@@ -40,6 +40,37 @@ Merge this into `~/.claude/settings.json`, with the full path to your copy. Use 
 - End session signals a process only if it is still your Claude Code on that session's terminal.
 - For the window colours, macOS hands the app a 48 by 48 picture of the window in use when you switch, and about every ten seconds while you are active. One colour is kept; the picture is never saved.
 
+## Benchmarks
+
+Measured on 30 December 2026 on an Apple M5 with 24 GB, macOS 26.4. The 15 agents are simulated: real hook calls, no real Claude sessions.
+
+| State | CPU, % of one core | Memory |
+|---|---|---|
+| Closed, nothing running | 0.03 | 26 MB |
+| Closed, meeting countdown showing | 0.20 | 71 MB |
+| Closed, 15 agents working | 0.15 | 27 MB |
+| Closed, all 15 also running tools | 1.7 | 75 MB |
+| Agents tab open, 15 working | 3.5 | 83 MB |
+| Music tab open | 0.25 | 85 MB |
+| Today tab open, 12 meetings | 0.19 | 84 MB |
+| Shelf tab open, 12 files | 0.35 | 84 MB |
+
+| Hook calls | Median | Slowest |
+|---|---|---|
+| One at a time | 4.8 ms | |
+| 15 agents at once, 55 calls, none failed | 21.5 ms | 24 ms |
+
+What the work on speed changed, before the Today and Shelf tabs were added:
+
+| | Before | After |
+|---|---|---|
+| CPU, closed with agents working | 18% | 0.02% |
+| CPU, Agents tab open with 15 agents | 10.6% | 3.0% |
+| Screen drawing by macOS, agents working | 43% | 17% |
+| Hook call | 41 ms | 4 ms |
+
+These are single samples of 3 to 8 seconds, so small differences mean little. macOS's own screen drawing is not in the first table: it depends on whatever else is on screen, and moved between 7% and 25% during the run.
+
 ## Code
 
 | File | What it does |
