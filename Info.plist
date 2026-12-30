@@ -11,5 +11,6 @@
 	<!-- A background app: no Dock icon, and it never takes focus. -->
 	<key>LSUIElement</key><true/>
 	<key>NSAppleEventsUsageDescription</key><string>Notch shows and controls Spotify, and opens the Terminal tab of a Claude Code session.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key><string>Notch shows today's meetings and their Join links. It only reads your calendar.</string>
 </dict>
 </plist>

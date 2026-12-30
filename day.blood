@@ -1,0 +1,64 @@
+/// Today's meetings and the battery, as the app's native half reports them.
+namespace notch.day
+
+@derive(Eq, Show)
+pub struct Meeting {
+    /// Seconds from the report until it starts, or 0 once it has, and until it ends.
+    pub starts_in: u64
+    pub ends_in: u64
+    pub time: str
+    pub link: str
+    pub title: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum Access { Unknown, Refused, Given }
+
+pub struct Day {
+    pub access: Access = .Unknown
+    /// Percent, or 0 on a Mac without one.
+    pub battery: u64 = 0
+    pub charging: bool = false
+    pub meetings: Vec<Meeting> = []
+}
+
+/// The access, the battery, then a meeting per line: starts in, ends in, time, link and title.
+pub fn parse(text: str) -> Day {
+    let d = Day {}
+    let l = text.lines()
+    if l.len() < 2 { return d }
+    d.access = if l[0] == "given" { .Given } else if l[0] == "refused" { .Refused } else { .Unknown }
+    d.charging = l[1].ends_with("+")
+    d.battery = std.num.parse_u64(l[1].replace("+", "")) ?? 0
+    for i in 2..l.len() {
+        let f = l[i].split("\t")
+        if f.len() != 5 { continue }
+        d.meetings.push(Meeting {
+            starts_in: std.num.parse_u64(f[0]) ?? 0, ends_in: std.num.parse_u64(f[1]) ?? 0
+            time: f[2].clone(), link: f[3].clone(), title: f[4].clone()
+        })
+    }
+    d
+}
+
+/// How long until something `seconds` away.
+pub fn until(seconds: u64) -> str {
+    let m = (seconds + 59) / 60
+    if m == 0 { "Now" }
+    else if m < 60 { "In $m min" }
+    else if m % 60 == 0 { "In ${m / 60} h" }
+    else { "In ${m / 60} h ${m % 60} min" }
+}
+
+test "a day is read, and broken lines are skipped" {
+    let d = parse("given\n84+\n1500\t3300\t10:30 to 11:00\thttps://meet.google.com/abc\tDesign review\nbroken\n0\t60\t9:00 to 9:30\t\tStandup")
+    assert d.access == .Given && d.battery == 84 && d.charging
+    assert d.meetings.len() == 2 && d.meetings[0].starts_in == 1500 && d.meetings[0].title == "Design review"
+    assert d.meetings[1].link.is_empty() && d.meetings[1].starts_in == 0
+    assert parse("").access == .Unknown && parse("refused\n0").access == .Refused
+}
+
+test "countdowns" {
+    assert until(0) == "Now" && until(1) == "In 1 min" && until(1500) == "In 25 min"
+    assert until(3600) == "In 1 h" && until(3900) == "In 1 h 5 min"
+}

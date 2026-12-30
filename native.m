@@ -4,6 +4,9 @@
 #import <QuartzCore/QuartzCore.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <libproc.h>
+#import <EventKit/EventKit.h>
+#import <IOKit/ps/IOPowerSources.h>
+#import <IOKit/ps/IOPSKeys.h>
 #import <objc/runtime.h>
 #import <sys/socket.h>
 #import <sys/un.h>
@@ -118,6 +121,94 @@ void notch_watch(const char *socket_path, const char *self_path) {
     if (!CGPreflightScreenCaptureAccess()) CGRequestScreenCaptureAccess();
     read_track();
     look(true);
+}
+
+// Today --------------------------------------------------------------------------------------------
+
+/// The link when it is a Meet, Zoom or Teams one. Anyone can send an invitation, so nothing else opens.
+static NSURL *meeting_link(NSString *text) {
+    NSURL *u = [NSURL URLWithString:text];
+    NSString *h = u.host.lowercaseString;
+    if (![u.scheme.lowercaseString isEqualToString:@"https"] || !h || u.user) return nil;
+    BOOL ok = [@[@"meet.google.com", @"zoom.us", @"teams.microsoft.com", @"teams.live.com"] containsObject:h] || [h hasSuffix:@".zoom.us"];
+    return ok ? u : nil;
+}
+
+static NSString *link_in(EKEvent *e) {
+    for (NSString *text in @[e.URL.absoluteString ?: @"", e.location ?: @"", e.notes ?: @""]) {
+        NSDataDetector *d = [NSDataDetector dataDetectorWithTypes:NSTextCheckingTypeLink error:nil];
+        for (NSTextCheckingResult *r in [d matchesInString:text options:0 range:NSMakeRange(0, text.length)]) {
+            if (meeting_link(r.URL.absoluteString)) return r.URL.absoluteString;
+        }
+    }
+    return @"";
+}
+
+static NSString *battery(void) {
+    NSString *out = @"0";
+    CFTypeRef info = IOPSCopyPowerSourcesInfo();
+    NSArray *all = info ? CFBridgingRelease(IOPSCopyPowerSourcesList(info)) : nil;
+    for (id one in all) {
+        NSDictionary *p = (__bridge NSDictionary *)IOPSGetPowerSourceDescription(info, (__bridge CFTypeRef)one);
+        if (![p[@kIOPSTypeKey] isEqual:@kIOPSInternalBatteryType]) continue;
+        out = [NSString stringWithFormat:@"%d%@", [p[@kIOPSCurrentCapacityKey] intValue],
+               [p[@kIOPSPowerSourceStateKey] isEqual:@kIOPSACPowerValue] ? @"+" : @""];
+    }
+    if (info) CFRelease(info);
+    return out;
+}
+
+static NSString *one_line(NSString *s) {
+    return [[s componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet] componentsJoinedByString:@" "];
+}
+
+static void read_day(EKEventStore *store) {
+    EKAuthorizationStatus a = [EKEventStore authorizationStatusForEntityType:EKEntityTypeEvent];
+    NSMutableArray *out = [@[a == EKAuthorizationStatusFullAccess ? @"given" : a == EKAuthorizationStatusNotDetermined ? @"unknown" : @"refused", battery()] mutableCopy];
+    if (a == EKAuthorizationStatusFullAccess) {
+        NSDate *now = NSDate.date;
+        NSDate *end = [NSCalendar.currentCalendar dateByAddingUnit:NSCalendarUnitDay value:1 toDate:[NSCalendar.currentCalendar startOfDayForDate:now] options:0];
+        NSDateFormatter *f = [NSDateFormatter new];
+        f.dateStyle = NSDateFormatterNoStyle;
+        f.timeStyle = NSDateFormatterShortStyle;
+        NSArray *events = [[store eventsMatchingPredicate:[store predicateForEventsWithStartDate:now endDate:end calendars:nil]]
+                           sortedArrayUsingSelector:@selector(compareStartDateWithEvent:)];
+        for (EKEvent *e in events) {
+            if (e.allDay || e.status == EKEventStatusCanceled || e.endDate.timeIntervalSinceNow <= 0 || out.count >= 12) continue;
+            BOOL declined = NO;
+            for (EKParticipant *p in e.attendees) declined |= p.isCurrentUser && p.participantStatus == EKParticipantStatusDeclined;
+            if (declined) continue;
+            [out addObject:[NSString stringWithFormat:@"%.0f\t%.0f\t%@ to %@\t%@\t%@", MAX(0, e.startDate.timeIntervalSinceNow), e.endDate.timeIntervalSinceNow,
+                            one_line([f stringFromDate:e.startDate]), one_line([f stringFromDate:e.endDate]), link_in(e), one_line(e.title ?: @"Untitled")]];
+        }
+    }
+    NSString *text = [out componentsJoinedByString:@"\n"];
+    dispatch_async(dispatch_get_main_queue(), ^{ tell(@"day", text); });
+}
+
+/// Reports the day. Only with `ask` may it put up the calendar question, or open Settings after a no.
+void notch_day(uint32_t ask) {
+    static EKEventStore *store;
+    static dispatch_queue_t q;
+    if (!store) {
+        store = [EKEventStore new];
+        q = dispatch_queue_create("day", DISPATCH_QUEUE_SERIAL);
+        [NSNotificationCenter.defaultCenter addObserverForName:EKEventStoreChangedNotification object:store queue:nil
+                                                    usingBlock:^(NSNotification *n) { dispatch_async(q, ^{ read_day(store); }); }];
+    }
+    EKAuthorizationStatus a = [EKEventStore authorizationStatusForEntityType:EKEntityTypeEvent];
+    if (ask && a == EKAuthorizationStatusNotDetermined) {
+        [store requestFullAccessToEventsWithCompletion:^(BOOL ok, NSError *e) { dispatch_async(q, ^{ [store reset]; read_day(store); }); }];
+        return;
+    }
+    if (ask && a != EKAuthorizationStatusFullAccess)
+        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"]];
+    dispatch_async(q, ^{ read_day(store); });
+}
+
+void notch_join(const char *link) {
+    NSURL *u = meeting_link(@(link));
+    if (u) [NSWorkspace.sharedWorkspace openURL:u];
 }
 
 // Pace ---------------------------------------------------------------------------------------------

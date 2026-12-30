@@ -63,6 +63,8 @@ pub extern service Native {
     fn copy(@ptr text: [u8]) = "notch_copy"
     fn end(pid: i32, @ptr tty: [u8]) -> i32 = "notch_end"
     fn over() -> i32 = "notch_over"
+    fn day(ask: u32) = "notch_day"
+    fn join(@ptr link: [u8]) = "notch_join"
     fn prepare() = "notch_prepare"
     fn pace(fast: u32) = "notch_pace"
     fn terminal(mut out: [u8]) -> i32 = "notch_terminal"

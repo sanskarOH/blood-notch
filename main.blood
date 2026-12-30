@@ -14,6 +14,8 @@ enum Msg {
     Slide(Bar, f32), Drop(Bar, f32), LetGo
     Connect, Read(i32), Tick
     Open(Tab), Allow(i32), Deny(i32), Show(str), Spotify(str), Quit
+    /// Asks for the calendar, joins a meeting, and starts a focus timer in minutes, where 0 stops it.
+    Calendar, Join(str), Focus(u64)
     /// The right-click menu of a session, and what is in it.
     Menu(str), Folder(str), Copy(str), Mute(str), End(str)
     /// A click on empty notch: nothing to do.
@@ -47,6 +49,9 @@ struct State {
     tint: ui.Color = ui.Color.srgb(230, 228, 224, 1.0)
     track_at: u64 = 0
     tab: Tab = .Agents
+    day: notch.day.Day = notch.day.Day {}
+    day_at: u64 = 0
+    focus_until: u64 = 0
     /// The bar being dragged and how far along it is.
     drag: Option<(Bar, f32)> = .None
     /// The session whose menu is open, and whether End was clicked once.
@@ -114,9 +119,9 @@ fn State.view(s: State) -> View {
 /// How far the closed notch reaches past the camera on each side: enough for its marks.
 fn State.wing(s: State) -> f32 {
     let n = std.num.min(s.board.sessions.len(), GLYPHS)
-    if n == 0 && !s.track.playing { return 0.0 }
+    if n == 0 && !s.track.playing && s.focus_until == 0 { return 0.0 }
     let more: f32 = if s.board.sessions.len() > GLYPHS { 24.0 } else { 0.0 }
-    std.num.max(28.0 + n.to_f32() * 22.0 + more, 64.0)
+    std.num.max(28.0 + n.to_f32() * 22.0 + more, if s.focus_until > 0 { 88.0 } else { 64.0 })
 }
 
 /// The size of the black body at rest.
@@ -172,7 +177,7 @@ fn shell(s: State, mut sh: ui.app.Shell<Win, Msg>) {
     // Ages and an alert's end need the time; otherwise only closed sessions are looked for.
     let v = s.view()
     if v is .Panel || v is .Alert { sh.every("second", std.time.millis(1000), .Tick) }
-    else if s.board.sessions.len() > 0 { sh.every("slow", std.time.millis(5000), .Tick) }
+    else if s.board.sessions.len() > 0 || s.focus_until > 0 { sh.every("slow", std.time.millis(5000), .Tick) }
     sh.fd(s.listener, .Connect)
     for fd in s.conns.keys_view() { sh.fd(fd, .Read(fd)) }
 }
@@ -204,6 +209,7 @@ fn State.read(mut s: State, fd: i32) needs { std.sys.Net } {
     s.conns.insert(fd, std.bytes.Bytes.new())
     let e = std.json.decode<notch.board.Event>(text.trim()) catch { std.json.Bad { .. } => { s.drop_conn(fd); return } }
     if e.kind == "spotify" { s.track = notch.mac.parse_track(e.detail); s.track_at = s.now }
+    else if e.kind == "day" { s.day = notch.day.parse(e.detail); s.day_at = s.now }
     else if e.kind == "colour" {
         let c = [std.num.parse_u64(l) ?? 160 for l in e.detail.lines()]
         if c.len() == 3 { s.hue = [c[0].to_f32(), c[1].to_f32(), c[2].to_f32()]; s.fast_until = s.now + MOVE_NS }
@@ -262,6 +268,9 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { notch.hook.Na
                 notch.mac.spotify("set sound volume to ${s.track.volume}")
             }
         }
+        .Calendar => notch.hook.Native.day(1)
+        .Join(link) => notch.hook.Native.join("$link\0")
+        .Focus(minutes) => s.focus_until = if minutes == 0 { 0 } else { s.now + minutes * 60_000_000_000 }
         .Quit => cmds.quit()
         .Open(tab) => s.tab = tab
         .Background => {}
@@ -316,7 +325,14 @@ fn app() -> u8 needs { std.sys.Host, ui.WindowHost, notch.hook.Native } fails { 
         let was = s.hover
         s.hover = s.entered > 0 && s.now >= s.entered + DWELL_NS
         // Seeking in Spotify sends no event, so the song is read again as the panel opens.
-        if s.hover && !was { notch.mac.start(program, ["spotify"]) }
+        if s.hover && !was { notch.mac.start(program, ["spotify"]); notch.hook.Native.day(0) }
+        if s.focus_until > 0 && s.now >= s.focus_until {
+            s.focus_until = 0
+            s.board.alert = "Focus time is up"
+            s.board.alert_tty = ""
+            s.board.alert_failed = false
+            s.board.alert_until = s.now + notch.board.ALERT_NS
+        }
         if !s.hover { s.menu = "" }
         s.follow()
         s.settled = s.asked.load(.Relaxed)

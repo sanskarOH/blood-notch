@@ -9,7 +9,9 @@ A Mac notch that shows your Claude Code sessions and lets you allow or deny thei
 open build/Notch.app
 ```
 
-Hover over the notch to open it. The Agents tab lists sessions (click one to open its Terminal tab, or right-click for more, including End session) and the Music tab shows and controls Spotify. The open panel is glass, and its colours follow the window you are using.
+Hover over the notch to open it. The Agents tab lists sessions (click one to open its Terminal tab, or right-click for more, including End session) the Music tab shows and controls Spotify, and the Today tab has your meetings with a Join button, a focus timer and the battery. The open panel is glass, and its colours follow the window you are using.
+
+Meetings come from the Calendar app, so a Google calendar shows up once its account is added there. Notch asks for the calendar only when you click "Show my meetings", and only reads it. All-day events are left out.
 
 macOS asks before the app may control Terminal and Spotify, and for Screen Recording, which the window colours need. Without that the notch stays violet. To keep these permissions across rebuilds, create a code signing certificate called `Notch Local Signing` in Keychain Access; `build.sh` uses it when it is there.
 
@@ -33,6 +35,8 @@ Merge this into `~/.claude/settings.json`, with the full path to your copy. Use 
 - If the app is closed, crashes or sends no clear answer, the helper prints nothing and Claude Code asks in Terminal as usual.
 - Questions, plans and requests over 16,000 bytes can only be answered in Terminal.
 - Events travel over a socket in `~/.blood-notch` that only your user can open. The one thing the app fetches is the current song's cover, from Spotify's own image host.
+- Join opens only Google Meet, Zoom and Teams links.
+- End session signals a process only if it is still your Claude Code on that session's terminal.
 - For the window colours, macOS hands the app a 48 by 48 picture of the window in use when you switch, and about every ten seconds while you are active. One colour is kept; the picture is never saved.
 
 ## Code
@@ -42,9 +46,10 @@ Merge this into `~/.claude/settings.json`, with the full path to your copy. Use 
 | `board.blood` | Sessions, the request queue and alerts, with no I/O |
 | `hook.blood` | The helper Claude Code runs |
 | `mac.blood` | Terminal and Spotify |
+| `day.blood` | Meetings, countdowns and the battery |
 | `main.blood` | The window and the event loop |
 | `look.blood` | Everything that is drawn |
-| `native.m` | What macOS does for the app: events, resting animations, window colours |
+| `native.m` | What macOS does for the app: events, resting animations, window colours, the calendar |
 
 The fonts, Hanken Grotesk and Geist Mono, are under the SIL Open Font License in `fonts/`.
 

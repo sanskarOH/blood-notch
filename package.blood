@@ -12,7 +12,7 @@ Package {
         macos: Link {
             c_sources: ["native.m"]
             c_flags: ["-fobjc-arc"]
-            frameworks: ["AppKit", "QuartzCore", "ScreenCaptureKit", "CoreGraphics"]
+            frameworks: ["AppKit", "QuartzCore", "ScreenCaptureKit", "CoreGraphics", "EventKit", "IOKit"]
         }
     } }
 }

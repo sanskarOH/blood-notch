@@ -168,6 +168,10 @@ fn draw_strip(s: State, accent: ui.Color, w: f32, mut v: ui.View<Msg>) {
                 if n > GLYPHS { say(mut v, "more", "+${n - GLYPHS}", DIM, font(12.0, SEMIBOLD)) }
             }
             v.space()
+            if s.focus_until > 0 {
+                say(mut v, "focus", "${(s.focus_left() + 59) / 60}m", accent, ui.Font { tabular_digits: true, ..font(12.5, SEMIBOLD) })
+                if s.track.playing { v.rect("gap", ui.Box { w: .Fixed(8.0) }) }
+            }
             if s.track.playing { draw_art(s, mut v, 24.0, 6.0) }
         }
     }
@@ -389,6 +393,79 @@ fn draw_music(s: State, mut v: ui.View<Msg>) {
     }
 }
 
+fn State.focus_left(s: State) -> u64 { (s.focus_until - std.num.min(s.now, s.focus_until)) / 1_000_000_000 }
+
+/// A filled button with its label in the middle.
+fn pill(mut v: ui.View<Msg>, key: str, label: str, w: f32, bg: ui.Color, color: ui.Color, move msg: Msg) {
+    let st = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if bg == RAISED { LIT } else { bg }), color: .Some(color), font: ui.Font { align: .Center, ..font(13.0, SEMIBOLD) }, radius: 10.0, corners: .Squircle })
+    v.button_box(key, label, .Fixed(w), .Fixed(32.0), st, move msg)
+}
+
+const FOCUS_W: f32 = 168.0
+const DAY_W: f32 = INNER_W - FOCUS_W - 32.0
+
+fn draw_today(s: State, accent: ui.Color, mut v: ui.View<Msg>) {
+    v.col("day", ui.Box { w: .Fixed(DAY_W), h: .Fixed(184.0) }) { mut v => draw_meetings(s, accent, mut v) }
+    v.rect("gutter", ui.Box { w: .Fixed(32.0) })
+    v.col("focus", ui.Box { w: .Fixed(FOCUS_W), h: .Fixed(184.0) }) { mut v =>
+        v.rect("top", ui.Box { h: .Fixed(8.0) })
+        say(mut v, "what", "Focus", DIM, font(13.5, MEDIUM))
+        v.rect("g1", ui.Box { h: .Fixed(2.0) })
+        let on = s.focus_until > 0
+        say(mut v, "left", if on { clock(s.focus_left() * 1000) } else { "25:00" }, if on { accent } else { DIM }, ui.Font { tabular_digits: true, ..font(38.0, SEMIBOLD) })
+        v.rect("g2", ui.Box { h: .Fixed(12.0) })
+        v.row("start", ui.Box { h: .Fixed(32.0), gap: 8.0 }) { mut v =>
+            if on { pill(mut v, "stop", "Stop", FOCUS_W, RAISED, TEXT, .Focus(0)) } else {
+                pill(mut v, "short", "25 min", 80.0, RAISED, TEXT, .Focus(25))
+                pill(mut v, "long", "50 min", 80.0, RAISED, TEXT, .Focus(50))
+            }
+        }
+        v.space()
+        if s.day.battery > 0 {
+            say(mut v, "battery", "Battery ${s.day.battery}%${if s.day.charging { ", plugged in" } else { "" }}", if s.day.battery <= 20 && !s.day.charging { CORAL } else { DIM }, font(13.0, REGULAR))
+        }
+    }
+}
+
+fn draw_meetings(s: State, accent: ui.Color, mut v: ui.View<Msg>) {
+    v.rect("top", ui.Box { h: .Fixed(8.0) })
+    if !(s.day.access is .Given) {
+        say(mut v, "a", "See your meetings here", TEXT, font(23.0, SEMIBOLD))
+        v.rect("g1", ui.Box { h: .Fixed(5.0) })
+        say(mut v, "b", if s.day.access is .Refused { "Calendar access is off for Notch in Settings." } else { "They come from the Calendar app on this Mac." }, DIM, font(13.5, REGULAR))
+        v.rect("g2", ui.Box { h: .Fixed(16.0) })
+        pill(mut v, "ask", if s.day.access is .Refused { "Open Settings" } else { "Show my meetings" }, 160.0, RAISED, TEXT, .Calendar)
+        return
+    }
+    let gone = (s.now - std.num.min(s.day_at, s.now)) / 1_000_000_000
+    let shown: u64 = 0
+    for m in s.day.meetings {
+        if m.ends_in <= gone || shown == 4 { continue }
+        if shown == 0 {
+            say(mut v, "when", notch.day.until(m.starts_in - std.num.min(gone, m.starts_in)), accent, font(13.5, SEMIBOLD))
+            v.rect("g1", ui.Box { h: .Fixed(3.0) })
+            say(mut v, "title", notch.board.clip(m.title, 30), TEXT, font(23.0, SEMIBOLD))
+            v.rect("g2", ui.Box { h: .Fixed(8.0) })
+            v.row("next", ui.Box { h: .Fixed(32.0), align: .Center, gap: 14.0 }) { mut v =>
+                if !m.link.is_empty() { pill(mut v, "join", "Join", 72.0, accent, ui.Color.from_rgb(0x000000, 1.0), .Join(m.link.clone())) }
+                say(mut v, "time", m.time, DIM, font(14.0, REGULAR))
+            }
+            v.space()
+        } else {
+            v.row("m$shown", ui.Box { h: .Fixed(24.0), align: .Center, gap: 14.0 }) { mut v =>
+                say(mut v, "t", m.time, DIM, ui.Font { tabular_digits: true, ..font(13.0, REGULAR) })
+                say(mut v, "n", notch.board.clip(m.title, 28), TEXT, font(13.0, MEDIUM))
+            }
+        }
+        shown += 1
+    }
+    if shown == 0 {
+        say(mut v, "a", "Nothing left today", TEXT, font(23.0, SEMIBOLD))
+        v.rect("g1", ui.Box { h: .Fixed(5.0) })
+        say(mut v, "b", "Your calendar is clear until midnight.", DIM, font(13.5, REGULAR))
+    }
+}
+
 fn channel(x: f32) -> u8 { std.num.clamp(x, 0.0, 255.0).to_u8() }
 
 /// `hue` scaled and lifted: a small `by` gives a deep background, a large `add` a bright accent.
@@ -443,7 +520,7 @@ fn draw(_w: Win, s: State, mut v: ui.View<Msg>) {
                                 if s.board.index(s.menu) is .Some(i) { draw_menu(s, s.board.sessions[i], mut v) }
                             }
                             .Music => v.col("music", inner) { mut v => draw_music(s, mut v) }
-                            .Today => v.col("today", inner) { mut v => draw_empty(mut v, "Today", "Meetings and the focus timer arrive in a later step.") }
+                            .Today => v.row("today", inner) { mut v => draw_today(s, accent, mut v) }
                         }
                     }
                 }
