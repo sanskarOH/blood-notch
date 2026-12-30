@@ -36,6 +36,7 @@ src/
     board.blood          sessions, the request queue, alerts; Event, the message format
     day.blood            reads the day report: meetings, overlaps, countdowns, battery
     shelf.blood          shelf entries: adding, names, symbols
+    settings.blood       every setting, its allowed values and how it is saved
   system/                everything outside the program
     paths.blood          the files in ~/.blood-notch
     native.blood         the functions in native/, as Blood sees them
@@ -49,14 +50,14 @@ src/
     layout.blood         sizes, the window (`shell`), what the system animates
     update.blood         Msg, and `on`: what each click does
     inbox.blood          the socket: reads events, sends answers, drops dead sessions
-    storage.blood        saves the shelf and removed meetings, loads the cover
+    storage.blood        saves the shelf, settings and removed meetings, loads the cover
     run.blood            startup and the loop
   ui/                    drawing: reads State, never changes it
     theme.blood          colours, sizes, fonts, motion
     parts.blood          text, buttons, sliders, menus, status marks
     frame.blood          the body, the strip beside the camera, which screen is inside
     notices.blood        alert, meeting about to start, permission request
-    agents_tab.blood  music_tab.blood  today_tab.blood  shelf_tab.blood
+    agents_tab.blood  music_tab.blood  today_tab.blood  shelf_tab.blood  settings_tab.blood
 native/                  Objective-C, one file per feature
   notch.h                all shared and exported functions
   events.m               Spotify and app-switch events; `notch_tell` sends them to the app
@@ -66,8 +67,9 @@ native/                  Objective-C, one file per feature
   calendar.m             meetings and battery; which links may open
   shelf.m                drops onto the notch, drags off it, saved copies
   usage.m                adds up tokens from Claude Code's logs
+  connect.m              adds Notch to Claude Code's settings and takes it out; opening at login
   session.m              ends a session, finds a terminal, copies text
-  tests/native_tests.m   checks for calendar.m, shelf.m and usage.m
+  tests/native_tests.m   checks for calendar.m, shelf.m, usage.m and connect.m
 resources/               Info.plist and the fonts
 ```
 
@@ -104,12 +106,13 @@ In `run.blood`, `r.next` waits for an event, runs `on` for each message, then ca
 
 ## On disk
 
-All in `~/.blood-notch`, which only the user can open (mode 0700, the socket 0600).
+All in `~/.blood-notch`, which only the user can open (mode 0700, the socket 0600). The one file changed outside it is `~/.claude/settings.json`, and only by the Connect and Disconnect buttons.
 
 | File | What |
 |---|---|
 | `notch.sock` | The socket |
 | `shelf` | One entry a line: a path (folders end in `/`), a web address, or `text:` with `%` as `%25` and line breaks as `%0A` |
+| `settings` | One `key=value` a line. Unknown lines are skipped. No file means the defaults |
 | `dropped/<id>/` | Dropped things that had no file. Deleted once off the shelf |
 | `removed-meetings` | Keys of meetings hidden here. The calendar is never changed |
 | `cover.bmp`, `cover.bmp.jpg`, `cover.bmp.url` | The current cover and where it came from |
@@ -125,6 +128,9 @@ Changing one of these is a security or privacy change. Say so in the pull reques
 - **Web pages choose what a drag says.** `from_browser` keeps text from a page from becoming a file path. `editor_files` must survive any bytes.
 - **Touch only our own copies.** `notch_tidy` deletes only inside `dropped/`, and the user's files are never moved.
 - **End the right process.** `notch_end` checks the user, the terminal and the program before it signals.
+- **Other people's settings survive.** `connect.m` keeps a dated copy, changes only its own hooks, leaves a file it cannot read alone, and does nothing without a click.
+- **A missing app breaks nothing.** The hook command first checks that the app is still there.
+- **Ask late.** Screen Recording and the calendar are asked for only by a click. Spotify is asked about when it is running, Terminal when a tab is opened.
 - **Screen pictures stay in memory.** `colour.m` keeps one colour.
 - **Only numbers leave a log.** `usage.m` reads whole conversations but passes on nothing but token counts.
 - **No shell code from data.** `process.start` passes arguments as they are. Text from outside must not go into an AppleScript string.
@@ -133,6 +139,8 @@ Changing one of these is a security or privacy change. Say so in the pull reques
 
 - **A button:** add a case to `Msg` and to `on` in `update.blood`, then draw it with `symbol`, `pill` or `menu_item`.
 - **A tab:** add it to `Tab`, to the strip and the match in `frame.blood`, and give it a file in `ui/`.
+- **A setting:** add it to `Settings`, `set` and `text` in `settings.blood`, and draw it in `settings_tab.blood`. If the Mac must be told, do that in `State.apply_setting`.
+- **A font:** add `name-400.ttf`, `-500`, `-600` and `name-OFL.txt` to `resources/fonts`, scaled to be about as wide as Classic, and add it to `choices`. The font list shows eight.
 - **A native function:** write it in `native/`, then add it to `notch.h` and `native.blood`. Names start with `notch_`. End text with `\0` when calling. A new `.m` file also goes in `package.blood`.
 - **An event from macOS:** send it with `notch_tell`, handle it in `State.read`, and add it to the table above.
 

@@ -1,0 +1,96 @@
+/// What can be changed about the notch. Every setting has a key and one of a few values, which is how
+/// it is saved, sent by a click and checked.
+namespace notch.settings
+
+@derive(Eq, Show)
+pub struct Settings {
+    pub font: str = "classic"
+    pub colour: str = "violet"
+    pub motion: str = "smooth"
+    pub opens: str = "quick"
+    pub glass: bool = true
+    pub music: bool = true
+    pub today: bool = true
+    pub shelf: bool = true
+    pub finished: bool = true
+    pub meetings: bool = true
+    pub tokens: bool = true
+}
+
+/// The values of a setting that is not a switch, each with the name shown for it.
+pub fn choices(key: str) -> Vec<(str, str)> {
+    if key == "font" {
+        [("classic", "Classic"), ("bubble", "Bubble"), ("quirky", "Quirky"), ("wide", "Wide"), ("space", "Space"), ("pixel", "Pixel"), ("hand", "Handwritten"), ("code", "Code")]
+    } else if key == "colour" {
+        [("window", "Match the window"), ("violet", "Violet"), ("ocean", "Ocean"), ("mint", "Mint"), ("lime", "Lime"), ("sunset", "Sunset"), ("rose", "Rose"), ("silver", "Silver")]
+    } else if key == "motion" { [("snappy", "Snappy"), ("smooth", "Smooth"), ("bouncy", "Bouncy")] }
+    else if key == "opens" { [("quick", "At once"), ("short", "Short wait"), ("long", "Long wait")] }
+    else { [] }
+}
+
+/// Changes one setting. False, and no change, for a key or value there is none of.
+pub fn Settings.set(mut s: Settings, key: str, value: str) -> bool {
+    if choices(key).view_of().any({ c => c.0 == value }) {
+        if key == "font" { s.font = value.clone() }
+        else if key == "colour" { s.colour = value.clone() }
+        else if key == "motion" { s.motion = value.clone() }
+        else { s.opens = value.clone() }
+        return true
+    }
+    if value != "on" && value != "off" { return false }
+    let on = value == "on"
+    if key == "glass" { s.glass = on }
+    else if key == "music" { s.music = on }
+    else if key == "today" { s.today = on }
+    else if key == "shelf" { s.shelf = on }
+    else if key == "finished" { s.finished = on }
+    else if key == "meetings" { s.meetings = on }
+    else if key == "tokens" { s.tokens = on }
+    else { return false }
+    true
+}
+
+/// Reads what `text` saved. Lines it does not know are skipped, so an old file still works.
+pub fn parse(text: str) -> Settings {
+    let s = Settings {}
+    for line in text.lines() {
+        let at = line.find("=") ?? 0
+        if at > 0 {
+            let key = line[0..at].clone()
+            let value = line[at + 1..line.len()].clone()
+            let _ = s.set(key, value)
+        }
+    }
+    s
+}
+
+fn on(b: bool) -> str { if b { "on" } else { "off" } }
+
+pub fn Settings.text(s: Settings) -> str {
+    "font=${s.font}\ncolour=${s.colour}\nmotion=${s.motion}\nopens=${s.opens}\nglass=${on(s.glass)}\nmusic=${on(s.music)}\ntoday=${on(s.today)}\nshelf=${on(s.shelf)}\nfinished=${on(s.finished)}\nmeetings=${on(s.meetings)}\ntokens=${on(s.tokens)}\n"
+}
+
+/// The colour behind the palette. The window's own colour is not known here, so it starts as violet.
+pub fn hue(colour: str) -> [f32; 3] {
+    if colour == "ocean" { [90.0, 175.0, 255.0] }
+    else if colour == "mint" { [80.0, 235.0, 195.0] }
+    else if colour == "lime" { [180.0, 235.0, 80.0] }
+    else if colour == "sunset" { [255.0, 145.0, 75.0] }
+    else if colour == "rose" { [255.0, 115.0, 170.0] }
+    else if colour == "silver" { [215.0, 218.0, 225.0] }
+    else { [160.0, 140.0, 255.0] }
+}
+
+/// How long the pointer rests on the notch before it opens.
+pub fn Settings.dwell_ns(s: Settings) -> u64 {
+    if s.opens == "long" { 500_000_000 } else if s.opens == "short" { 200_000_000 } else { 60_000_000 }
+}
+
+test "settings survive being saved, and bad lines change nothing" {
+    let s = Settings {}
+    assert s.set("font", "pixel") && s.set("colour", "mint") && s.set("glass", "off") && s.set("opens", "long")
+    assert parse(s.text()) == s
+    assert !s.set("font", "../../x") && !s.set("glass", "maybe") && !s.set("nothing", "on") && !s.set("font", "on")
+    assert parse("font=evil\n=\nglass\nmotion=bouncy=\nshelf=off\n") == Settings { shelf: false }
+    assert parse("") == Settings {}
+}

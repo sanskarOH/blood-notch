@@ -35,6 +35,15 @@ const MORPH: motion.Token = motion.Token {
     exit: motion.Spring { duration: 0.26, bounce: 0.0 }
 }
 
+/// How the body moves. A change here also changes `State.move_ns` and the room in `State.window`.
+fn State.morph(s: State) -> motion.Token {
+    if s.settings.motion == "snappy" {
+        motion.Token { enter: motion.Spring { duration: 0.2, bounce: 0.0 }, exit: motion.Spring { duration: 0.16, bounce: 0.0 } }
+    } else if s.settings.motion == "bouncy" {
+        motion.Token { enter: motion.Spring { duration: 0.42, bounce: 0.35 }, exit: motion.Spring { duration: 0.3, bounce: 0.0 } }
+    } else { MORPH }
+}
+
 fn channel(x: f32) -> u8 { std.num.clamp(x, 0.0, 255.0).to_u8() }
 
 /// `hue` scaled and lifted: a small `by` gives a deep background, a large `add` a bright accent.

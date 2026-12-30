@@ -49,8 +49,6 @@ void notch_watch(const char *socket_path, const char *self_path) {
         if (CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType) < 12) notch_look(true);
     }];
     t.tolerance = 3;
-    if (!CGPreflightScreenCaptureAccess()) CGRequestScreenCaptureAccess();
     read_track();
     notch_look(true);
-    notch_take_drops();
 }

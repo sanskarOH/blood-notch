@@ -8,4 +8,5 @@ pub fn dir() -> str needs { std.sys.Env } {
 pub fn socket() -> str needs { std.sys.Env } { "${dir()}/notch.sock" }
 pub fn shelf() -> str needs { std.sys.Env } { "${dir()}/shelf" }
 pub fn removed_meetings() -> str needs { std.sys.Env } { "${dir()}/removed-meetings" }
+pub fn settings() -> str needs { std.sys.Env } { "${dir()}/settings" }
 pub fn cover() -> str needs { std.sys.Env } { "${dir()}/cover.bmp" }

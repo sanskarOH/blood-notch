@@ -3,6 +3,7 @@
 #import "../calendar.m"
 #import "../shelf.m"
 #import "../usage.m"
+#import "../connect.m"
 
 // The rest of the app, which these checks do not reach.
 NSString *notch_socket;
@@ -117,6 +118,50 @@ static void token_counts(NSString *dir) {
     CHECK([usage_of(logs, log) hasSuffix:@"\n1010"]);
 }
 
+static void connecting(NSString *dir) {
+    NSString *home = [dir stringByAppendingString:@"/.claude"], *path = [home stringByAppendingString:@"/settings.json"];
+    NSString *app = @"/Applications/It's Notch.app/Contents/MacOS/notch", *old = @"/old/Notch.app/Contents/MacOS/notch";
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *(^now)(void) = ^{ return [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil]; };
+    CHECK(connect_in(path, app, YES) == NO_CLAUDE);
+    [fm createDirectoryAtPath:home withIntermediateDirectories:YES attributes:nil error:nil];
+    CHECK(connection(path, app) == OFF);
+    // No file yet: connecting makes one that only the user can read.
+    CHECK(connect_in(path, app, YES) == CONNECTED);
+    CHECK([[fm attributesOfItemAtPath:path error:nil][NSFilePosixPermissions] intValue] == 0600);
+    CHECK(connect_in(path, app, NO) == OFF && [now() isEqualToString:@"{}\n"]);
+    // Everything else in the file comes back exactly as it was, and in the same order.
+    NSString *theirs = @"{\n  \"zebra\": 1,\n  \"model\": \"é/x\",\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"matcher\": \"a\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"say done\"\n          }\n        ]\n      }\n    ]\n  },\n  \"apple\": []\n}\n";
+    [theirs writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:nil];
+    [fm setAttributes:@{NSFilePosixPermissions: @0640} ofItemAtPath:path error:nil];
+    CHECK(connect_in(path, app, YES) == CONNECTED && [now() containsString:@"say done"]);
+    CHECK([[fm attributesOfItemAtPath:path error:nil][NSFilePosixPermissions] intValue] == 0640);
+    NSString *once = now();
+    CHECK(connect_in(path, app, YES) == CONNECTED && [now() isEqualToString:once]);
+    CHECK(connect_in(path, app, NO) == OFF && [now() isEqualToString:theirs]);
+    // An older or moved copy is replaced, not added to.
+    NSString *hand = [NSString stringWithFormat:@"{\"hooks\":{\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"%@\\\" hook\"}]}]}}", old];
+    [hand writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:nil];
+    CHECK(connect_in(path, app, YES) == CONNECTED && ![now() containsString:@"/old/"]);
+    // Settings we do not understand, and places the app will not stay in, are left alone.
+    for (NSString *bad in @[@"{ // note\n}", @"[]", @"{\"hooks\": []}", @"{\"hooks\": {\"Stop\": \"x\"}}"]) {
+        [bad writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:nil];
+        CHECK(connect_in(path, app, YES) == UNREADABLE && [now() isEqualToString:bad]);
+    }
+    [@"" writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:nil];
+    CHECK(connect_in(path, @"/Volumes/Notch/Notch.app/Contents/MacOS/notch", YES) == WRONG_PLACE && !now().length);
+    // Dotfiles: the link stays a link.
+    NSString *real = [dir stringByAppendingString:@"/dotfile.json"];
+    [fm moveItemAtPath:path toPath:real error:nil];
+    [fm createSymbolicLinkAtPath:path withDestinationPath:real error:nil];
+    CHECK(connect_in(path, app, YES) == CONNECTED && [fm destinationOfSymbolicLinkAtPath:path error:nil].length);
+    // Once the app is gone, the hook does nothing and does not fail.
+    CHECK(system([hook_command(@"/no/such/It's Notch.app/Contents/MacOS/notch") stringByAppendingString:@" >/dev/null 2>&1"].UTF8String) == 0);
+    NSString *fake = [dir stringByAppendingString:@"/it's"];
+    [fm createSymbolicLinkAtPath:fake withDestinationPath:@"/usr/bin/false" error:nil];
+    CHECK(system(hook_command(fake).UTF8String) != 0);
+}
+
 int main(void) {
     @autoreleasepool {
         NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"notch-tests-" stringByAppendingString:NSUUID.UUID.UUIDString]];
@@ -125,6 +170,7 @@ int main(void) {
         mail_addresses();
         drops(dir);
         token_counts(dir);
+        connecting(dir);
         [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
         printf("native: %d of %d checks passed\n", g_run - g_bad, g_run);
         return g_bad != 0;

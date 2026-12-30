@@ -3,6 +3,8 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 
 static CGWindowID g_seen;
+static bool g_on;
+static int64_t g_last[3];
 
 // The strongest colour of a 48 by 48 picture, which is never written down.
 static void send_tint(CGImageRef img) {
@@ -24,10 +26,9 @@ static void send_tint(CGImageRef img) {
     }
     uint64_t r = sum[0] / total, g = sum[1] / total, b = sum[2] / total, top = MAX(MAX(MAX(r, g), b), 1);
     // Repainting for a difference nobody can see would cost more than the look did.
-    static int64_t last[3] = {-99, -99, -99};
     int64_t now[3] = {(int64_t)(r * 235 / top), (int64_t)(g * 235 / top), (int64_t)(b * 235 / top)};
-    if (llabs(now[0] - last[0]) + llabs(now[1] - last[1]) + llabs(now[2] - last[2]) < 40) return;
-    memcpy(last, now, sizeof last);
+    if (llabs(now[0] - g_last[0]) + llabs(now[1] - g_last[1]) + llabs(now[2] - g_last[2]) < 40) return;
+    memcpy(g_last, now, sizeof g_last);
     notch_tell(@"colour", [NSString stringWithFormat:@"%lld\n%lld\n%lld", now[0], now[1], now[2]]);
 }
 
@@ -43,7 +44,7 @@ static CGWindowID front_window(void) {
 }
 
 void notch_look(bool again) {
-    if (!CGPreflightScreenCaptureAccess()) return;
+    if (!g_on || !CGPreflightScreenCaptureAccess()) return;
     CGWindowID id = front_window();
     if (!id || (id == g_seen && !again)) return;
     g_seen = id;
@@ -63,4 +64,16 @@ void notch_look(bool again) {
             }];
         }
     }];
+}
+
+/// `act`: 0 stops looking, 1 looks if it may, 2 also asks for Screen Recording, 3 changes nothing.
+/// Returns whether macOS allows it.
+int32_t notch_colour(uint32_t act) {
+    if (act < 3) g_on = act > 0;
+    if (act == 2 && !CGPreflightScreenCaptureAccess()) CGRequestScreenCaptureAccess();
+    if (act == 1 || act == 2) {
+        for (int k = 0; k < 3; k++) g_last[k] = -99;
+        notch_look(true);
+    }
+    return CGPreflightScreenCaptureAccess();
 }

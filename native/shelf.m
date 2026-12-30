@@ -172,8 +172,9 @@ void notch_tidy(const char *shelf) {
 
 static NotchDrop *g_drop;
 
-/// Takes drops on the notch from now on.
-void notch_take_drops(void) {
+/// Takes drops on the notch from now on, or stops.
+void notch_take_drops(uint32_t on) {
+    if (!on) { [g_drop removeFromSuperview]; return; }
     NSView *v = notch_window().contentView;
     if (!v || g_drop.superview == v) return;
     if (!g_drop) {

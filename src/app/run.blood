@@ -17,7 +17,6 @@ fn app() -> u8 needs { std.sys.Host, ui.WindowHost, notch.native.Native } fails 
     notch.native.Native.prepare()
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
-    r.set_fonts(fonts()?)
     let s = State {
         board: notch.board.Board {}, track: notch.spotify.Track {}, listener
         conns: Map.new(), now: std.sys.Clock.now(), pointer: Atomic.new(false), asked: Atomic.new(0), exact: Atomic.new(false)
@@ -26,9 +25,22 @@ fn app() -> u8 needs { std.sys.Host, ui.WindowHost, notch.native.Native } fails 
     if gone is .Some(text) { s.hidden = [k.clone() for k in text.lines() if !k.is_empty()] }
     let kept: Option<str> = try std.sys.Fs.read_text(notch.paths.shelf())
     if kept is .Some(text) { s.shelf = [f.clone() for f in text.lines() if notch.shelf.is_entry(f)] }
+    let saved: Option<str> = try std.sys.Fs.read_text(notch.paths.settings())
+    if saved is .Some(text) { s.settings = notch.settings.parse(text) }
+    // Anyone who already allowed the window's colour, before there were settings, keeps it.
+    else if notch.native.Native.colour(3) == 1 { let _ = s.settings.set("colour", "window") }
+    s.hue = notch.settings.hue(s.settings.colour)
+    s.link = notch.native.Native.connect(0)
+    s.login = notch.native.Native.login(0) == 1
+    r.set_fonts(fonts(s.settings.font)?)
+    s.font_of = s.settings.font.clone()
     let watching = false
     while r.next(mut s, shell, draw, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {
         s.now = std.sys.Clock.now()
+        if s.font_of != s.settings.font {
+            r.set_fonts(fonts(s.settings.font)?)
+            s.font_of = s.settings.font.clone()
+        }
         s.follow_pointer(program)
         s.check_meetings()
         s.check_focus()
@@ -63,6 +75,8 @@ fn app() -> u8 needs { std.sys.Host, ui.WindowHost, notch.native.Native } fails 
         if !watching {
             notch.native.Native.day(0)
             notch.native.Native.watch("$path\0", "$program\0")
+            if s.settings.shelf { notch.native.Native.drops(1) }
+            if s.settings.colour == "window" { let _ = notch.native.Native.colour(1) }
             // Without the list there is no telling which saved copies are still wanted.
             if kept is .Some(text) { notch.native.Native.tidy("$text\0") }
             watching = true
@@ -79,7 +93,7 @@ fn State.follow_pointer(mut s: State, program: str) needs { notch.native.Native,
     if s.pointer.load(.Relaxed) || s.held { if s.entered == 0 { s.entered = s.now } } else { s.entered = 0 }
     let was = s.hover
     if !s.pointer.load(.Relaxed) && notch.native.Native.over() == 0 { s.shut = false }
-    s.hover = !s.shut && s.entered > 0 && s.now >= s.entered + DWELL_NS
+    s.hover = !s.shut && s.entered > 0 && s.now >= s.entered + s.settings.dwell_ns()
     // Seeking in Spotify sends no event, so the song is read again as the panel opens.
     if s.hover && !was {
         notch.process.start(program, ["spotify"])
@@ -90,6 +104,7 @@ fn State.follow_pointer(mut s: State, program: str) needs { notch.native.Native,
 
 /// Opens the notch two minutes before a meeting, once for each.
 fn State.check_meetings(mut s: State) {
+    if !s.reminds() { s.heads_until = 0; return }
     // The meeting was cancelled or moved while the notch was open for it.
     if s.heads_until > 0 && !s.day.meetings.view_of().any({ m => m.key == s.heads }) { s.heads_until = 0; s.shut = true }
     let gone = s.day_age()
@@ -120,16 +135,20 @@ fn State.settle(mut s: State) needs { notch.native.Native } {
     s.lit = rest && s.moving_marks()
     notch.native.Native.lights(s.lights())
     // The glass clears just after a move, so that counts as moving too.
-    let fast = s.now < s.moving_until + MOVE_NS || s.now < s.fast_until || s.drag is .Some(_) || s.arming() || s.entered > 0 && !s.hover
+    let fast = s.now < s.moving_until + s.move_ns() || s.now < s.fast_until || s.drag is .Some(_) || s.arming() || s.entered > 0 && !s.hover
     notch.native.Native.pace(if fast { 2 } else if s.view() is .Panel { 1 } else { 0 })
 }
 
-fn fonts() -> ui.app.FontSet needs { std.sys.Process } fails { std.sys.IoError } {
+/// The chosen font in three weights, the one for code, and a sample of each for the Settings tab.
+fn fonts(name: str) -> ui.app.FontSet needs { std.sys.Process } fails { std.sys.IoError } {
     let own = std.path.parent(std.path.parent(std.sys.Process.self_path()?) ?? "") ?? ""
+    let dir = "$own/Resources/fonts"
     let all = ui.app.FontSet.new()
-    all.add(REGULAR, "$own/Resources/fonts/HankenGrotesk-400.ttf")
-    all.add(MEDIUM, "$own/Resources/fonts/HankenGrotesk-500.ttf")
-    all.add(SEMIBOLD, "$own/Resources/fonts/HankenGrotesk-600.ttf")
-    all.add(MONO, "$own/Resources/fonts/GeistMono-400.ttf")
+    all.add(REGULAR, "$dir/$name-400.ttf")
+    all.add(MEDIUM, "$dir/$name-500.ttf")
+    all.add(SEMIBOLD, "$dir/$name-600.ttf")
+    all.add(MONO, "$dir/code-400.ttf")
+    let face = SAMPLE
+    for (key, _) in notch.settings.choices("font") { all.add(face, "$dir/$key-600.ttf"); face += 1 }
     all
 }

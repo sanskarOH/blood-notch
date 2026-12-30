@@ -15,6 +15,10 @@ fn State.save_hidden(s: State) needs { std.sys.Fs, std.sys.Env } {
     let _ = try std.sys.Fs.write_atomic(notch.paths.removed_meetings(), std.bytes.of_str(text).view_of())
 }
 
+fn State.save_settings(s: State) needs { std.sys.Fs, std.sys.Env } {
+    let _ = try std.sys.Fs.write_atomic(notch.paths.settings(), std.bytes.of_str(s.settings.text()).view_of())
+}
+
 /// The cover the watcher saved, if there is one for this track.
 fn load_art(art: str) -> Option<notch.picture.Picture> needs { std.sys.Env, std.sys.Fs } {
     if art.is_empty() { return .None }

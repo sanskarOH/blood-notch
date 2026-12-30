@@ -16,6 +16,8 @@ enum Msg {
     OpenFile(str), Reveal(str), DragOut(str), Unshelf(str), ClearShelf
     /// The right-click menu of a session, and what is in it.
     Menu(str), Folder(str), Copy(str), Mute(str), End(str)
+    /// Changes one setting, connects (1) or disconnects (2) Claude Code, and opens at login (1) or not (2).
+    Set(str, str), Link(u32), Login(u32)
     /// A click on empty notch: nothing to do.
     Background
 }
@@ -79,7 +81,14 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { notch.native.
         .Unhide => { s.hidden = []; s.save_hidden() }
         .Focus(minutes) => s.focus_until = if minutes == 0 { 0 } else { s.now + minutes * 60_000_000_000 }
         .Quit => cmds.quit()
-        .Open(tab) => s.tab = tab
+        .Open(tab) => {
+            s.tab = tab
+            // Either may have been changed elsewhere.
+            if tab is .Settings || tab is .Agents { s.link = notch.native.Native.connect(0); s.login = notch.native.Native.login(0) == 1 }
+        }
+        .Set(key, value) => if s.settings.set(key, value) { s.save_settings(); s.apply_setting(key) }
+        .Link(act) => s.link = notch.native.Native.connect(act)
+        .Login(act) => s.login = notch.native.Native.login(act) == 1
         .Background => {}
         .Menu(id) => { s.menu = id; s.ending = false; s.fast_until = s.now + MOVE_NS; return }
         .Folder(cwd) => notch.terminal.show_folder(cwd)
@@ -96,4 +105,16 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { notch.native.
     s.menu = ""
     s.ending = false
     s.fast_until = s.now + MOVE_NS
+}
+
+/// Does what a changed setting asks of the rest of the Mac. The others are read where they matter.
+fn State.apply_setting(mut s: State, key: str) needs { notch.native.Native } {
+    if key == "colour" {
+        let window = s.settings.colour == "window"
+        let _ = notch.native.Native.colour(if window { 2 } else { 0 })
+        if !window { s.hue = notch.settings.hue(s.settings.colour) }
+    }
+    if key == "shelf" { notch.native.Native.drops(if s.settings.shelf { 1 } else { 0 }) }
+    // Its only Stop button is on that tab.
+    if key == "today" && !s.settings.today { s.focus_until = 0 }
 }

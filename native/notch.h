@@ -11,7 +11,6 @@ void notch_tell(NSString *kind, NSString *detail);
 /// The notch's window, or nil before it opens.
 NSWindow *notch_window(void);
 void notch_look(bool again);
-void notch_take_drops(void);
 
 // Called from Blood --------------------------------------------------------------------------------
 
@@ -22,6 +21,13 @@ int32_t notch_over(void);
 
 // events.m
 void notch_watch(const char *socket_path, const char *self_path);
+
+// connect.m
+int32_t notch_connect(uint32_t act);
+int32_t notch_login(uint32_t act);
+
+// colour.m
+int32_t notch_colour(uint32_t act);
 
 // lights.m
 void notch_lights(const float *v, size_t n);
@@ -36,6 +42,7 @@ void notch_mail(const char *to, const char *about);
 void notch_drag(const char *entry);
 void notch_file(const char *entry, uint32_t show);
 void notch_tidy(const char *shelf);
+void notch_take_drops(uint32_t on);
 
 // usage.m
 void notch_usage(const char *log);

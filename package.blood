@@ -10,10 +10,10 @@ Package {
     ffi: .Some { value: Ffi {
         symbols: ["notch_*"]
         macos: Link {
-            c_sources: ["native/events.m", "native/window.m", "native/lights.m", "native/colour.m", "native/calendar.m", "native/shelf.m", "native/session.m", "native/usage.m"]
+            c_sources: ["native/events.m", "native/window.m", "native/lights.m", "native/colour.m", "native/calendar.m", "native/shelf.m", "native/session.m", "native/usage.m", "native/connect.m"]
             include_dirs: ["native"]
             c_flags: ["-fobjc-arc"]
-            frameworks: ["AppKit", "QuartzCore", "ScreenCaptureKit", "CoreGraphics", "EventKit", "IOKit"]
+            frameworks: ["AppKit", "QuartzCore", "ScreenCaptureKit", "CoreGraphics", "EventKit", "IOKit", "ServiceManagement"]
         }
     } }
 }

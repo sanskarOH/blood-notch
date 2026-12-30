@@ -1,0 +1,128 @@
+/// The Settings tab: the link to Claude Code, how the notch looks, and what it shows.
+namespace notch
+
+const LABEL_W: f32 = 116.0
+
+/// Faces that show each font's own name in the font list.
+const SAMPLE: u8 = 20
+
+/// How the link to Claude Code stands, and what to do about it. See `notch_connect`.
+fn link_text(link: i32) -> (str, str) {
+    if link == 1 { ("Claude Code is connected", "New sessions show up in the notch.") }
+    else if link == 2 { ("Claude Code not found", "Install it and run it once, then connect.") }
+    else if link == 3 { ("Claude Code's settings can't be read", "Fix ~/.claude/settings.json, then try again. Nothing was changed.") }
+    else if link == 4 { ("Move Notch to Applications first", "Then open it from there and connect.") }
+    else if link == 5 { ("The settings could not be saved", "Nothing was changed. Try again.") }
+    else { ("Connect Claude Code", "Adds Notch to ~/.claude/settings.json and keeps a copy of the old file.") }
+}
+
+fn link_button(link: i32, accent: ui.Color, mut v: ui.View<Msg>) {
+    if link == 1 { pill(mut v, "link", "Disconnect", 104.0, RAISED, TEXT, .Link(2)) }
+    else { pill(mut v, "link", if link == 0 { "Connect" } else { "Try again" }, 104.0, accent, ui.Color.from_rgb(0x000000, 1.0), .Link(1)) }
+}
+
+fn draw_settings(s: State, accent: ui.Color, mut v: ui.View<Msg>) {
+    let set = s.settings
+    v.scroll("settings", ui.Box { h: .Fixed(INNER_H), gap: 14.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+        let (title, hint) = link_text(s.link)
+        v.row("claude", ui.Box { h: .Fixed(44.0), align: .Center, gap: 12.0 }) { mut v =>
+            v.col("t", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                say(mut v, "a", title, TEXT, font(15.0, SEMIBOLD))
+                say(mut v, "b", hint, DIM, font(13.0, REGULAR))
+            }
+            link_button(s.link, accent, mut v)
+        }
+        draw_fonts(set.font, accent, mut v)
+        draw_colours(set.colour, mut v)
+        draw_choice(mut v, "motion", "Animation", set.motion, accent)
+        draw_choice(mut v, "opens", "Open on hover", set.opens, accent)
+        v.row("switches", ui.Box { w: .Fill, h: .Hug, gap: 28.0 }) { mut v =>
+            v.col("left", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                draw_switch(mut v, "music", "Music tab", set.music, accent, .Set("music", if set.music { "off" } else { "on" }))
+                draw_switch(mut v, "today", "Today tab", set.today, accent, .Set("today", if set.today { "off" } else { "on" }))
+                draw_switch(mut v, "shelf", "Shelf tab", set.shelf, accent, .Set("shelf", if set.shelf { "off" } else { "on" }))
+                draw_switch(mut v, "login", "Open at login", s.login, accent, .Login(if s.login { 2 } else { 1 }))
+            }
+            v.col("right", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                draw_switch(mut v, "finished", "Say when an agent finishes", set.finished, accent, .Set("finished", if set.finished { "off" } else { "on" }))
+                draw_switch(mut v, "meetings", "Meeting reminders", set.meetings, accent, .Set("meetings", if set.meetings { "off" } else { "on" }))
+                draw_switch(mut v, "tokens", "Token counts", set.tokens, accent, .Set("tokens", if set.tokens { "off" } else { "on" }))
+                draw_switch(mut v, "glass", "Glass background", set.glass, accent, .Set("glass", if set.glass { "off" } else { "on" }))
+            }
+        }
+        v.rect("end", ui.Box { h: .Fixed(6.0) })
+    }
+}
+
+/// Every font, each written in itself.
+fn draw_fonts(now: str, accent: ui.Color, mut v: ui.View<Msg>) {
+    let all = notch.settings.choices("font")
+    let w: f32 = (INNER_W - 8.0 - 3.0 * 8.0) / 4.0
+    v.col("fonts", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        for line in 0..2u64 {
+            v.row("f$line", ui.Box { h: .Fixed(46.0), gap: 8.0 }) { mut v =>
+                for k in 0..4u64 {
+                    let i = line * 4 + k
+                    let (key, name) = all[i]
+                    let on = key == now
+                    let st = v.style(ui.Style { bg: .Some(if on { accent } else { RAISED }), hover_bg: .Some(if on { accent } else { LIT }), color: .Some(ui.Color.clear()), font: font(1.0, REGULAR), radius: 12.0, corners: .Squircle })
+                    v.stack("b$i", ui.Box { w: .Fixed(w), h: .Fixed(46.0) }) { mut v =>
+                        v.button_box("hit", name, .Fixed(w), .Fixed(46.0), st, .Set("font", key.clone()))
+                        v.row("n", ui.Box { w: .Fixed(w), h: .Fixed(46.0), align: .Center, justify: .Center }) { mut v =>
+                            say(mut v, "t", name, if on { ui.Color.from_rgb(0x000000, 1.0) } else { TEXT }, font(17.0, SAMPLE + i.to_u8()))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_colours(now: str, mut v: ui.View<Msg>) {
+    v.row("colours", ui.Box { h: .Fixed(32.0), align: .Center, gap: 10.0 }) { mut v =>
+        v.row("l", ui.Box { w: .Fixed(LABEL_W - 10.0) }) { mut v => say(mut v, "t", "Colour", TEXT, font(14.0, MEDIUM)) }
+        let shown = ""
+        for (key, name) in notch.settings.choices("colour") {
+            let on = key == now
+            if on { shown = name.clone() }
+            let window = key == "window"
+            let c = if window { RAISED } else { shade(notch.settings.hue(key), 0.84, 40.0, 1.0) }
+            let ring = v.style(ui.Style { radius: 15.0, border_w: 2.0, border: .Some(if on { TEXT } else { ui.Color.clear() }) })
+            let dot = v.style(ui.Style { bg: .Some(c), color: .Some(ui.Color.clear()), font: font(1.0, REGULAR), radius: 11.0 })
+            v.stack(key, ui.Box { w: .Fixed(30.0), h: .Fixed(30.0), style: ring, pad: ui.Insets.all(4.0) }) { mut v =>
+                v.button_box("hit", name, .Fixed(22.0), .Fixed(22.0), dot, .Set("colour", key.clone()))
+                if window { v.icon("i", "macwindow", ui.Size.new(22.0, 22.0), ui.IconSpec { pt_size: 11.0, tint: .Color(TEXT) }) }
+            }
+        }
+        say(mut v, "n", shown, DIM, font(13.0, REGULAR))
+    }
+}
+
+/// A setting with a few values, side by side.
+fn draw_choice(mut v: ui.View<Msg>, key: str, label: str, now: str, accent: ui.Color) {
+    v.row(key, ui.Box { h: .Fixed(32.0), align: .Center, gap: 6.0 }) { mut v =>
+        v.row("l", ui.Box { w: .Fixed(LABEL_W - 6.0) }) { mut v => say(mut v, "t", label, TEXT, font(14.0, MEDIUM)) }
+        for (value, name) in notch.settings.choices(key) {
+            let on = value == now
+            pill(mut v, value, name, 100.0, if on { accent } else { RAISED }, if on { ui.Color.from_rgb(0x000000, 1.0) } else { TEXT }, .Set(key.clone(), value.clone()))
+        }
+    }
+}
+
+fn draw_switch(mut v: ui.View<Msg>, key: str, label: str, on: bool, accent: ui.Color, move msg: Msg) {
+    let row = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), font: font(1.0, REGULAR), radius: 9.0, corners: .Squircle, hover_bg: .Some(RAISED) })
+    let at = v.spring(key, if on { 1.0 } else { 0.0 }, MORPH)
+    let rail = v.style(ui.Style { bg: .Some(if on { accent } else { LIT }), radius: 10.0 })
+    let knob = v.style(ui.Style { bg: .Some(TEXT), radius: 8.0 })
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed(36.0) }) { mut v =>
+        v.button_box("hit", if on { "$label, on" } else { "$label, off" }, .Fill, .Fixed(36.0), row, move msg)
+        v.row("r", ui.Box { w: .Fill, h: .Fixed(36.0), align: .Center }) { mut v =>
+            say(mut v, "t", label, TEXT, font(14.0, MEDIUM))
+            v.space()
+            v.row("rail", ui.Box { w: .Fixed(34.0), h: .Fixed(20.0), align: .Center, style: rail }) { mut v =>
+                v.rect("gap", ui.Box { w: .Fixed(2.0 + 14.0 * std.num.clamp(at, 0.0, 1.0)) })
+                v.rect("knob", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: knob })
+            }
+        }
+    }
+}

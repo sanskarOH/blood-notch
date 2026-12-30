@@ -15,21 +15,15 @@ Hover over the notch to open it. The Agents tab lists sessions (click one to ope
 
 Meetings come from the Calendar app, so a Google calendar shows up once its account is added there. Notch asks for the calendar only when you click "Show my meetings", and never changes it. All-day events are left out.
 
-macOS asks before the app may control Terminal and Spotify, and for Screen Recording, which the window colours need. Without that the notch stays violet. To keep these permissions across rebuilds, create a code signing certificate called `Notch Local Signing` in Keychain Access; `build.sh` uses it when it is there.
+macOS asks before the app may control Terminal and Spotify. It asks for Screen Recording only if you choose the colour that matches the window in use. To keep these permissions across rebuilds, create a code signing certificate called `Notch Local Signing` in Keychain Access; `build.sh` uses it when it is there.
 
 ## Connect Claude Code
 
-Merge this into `~/.claude/settings.json`, with the full path to your copy. Use the same entry for each of `SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `Stop`, `StopFailure` and `SessionEnd`.
+Open the Agents tab and click **Connect**. Notch saves a dated copy of `~/.claude/settings.json`, then adds one hook for each of eight events and leaves the rest of the file as it was. Sessions started after that show up. To undo it, open Settings (the gear) and click **Disconnect**. If you delete the app without disconnecting, the hooks do nothing.
 
-```json
-{
-  "hooks": {
-    "PermissionRequest": [
-      { "hooks": [{ "type": "command", "command": "\"/path/to/Notch.app/Contents/MacOS/notch\" hook" }] }
-    ]
-  }
-}
-```
+## Settings
+
+The gear at the top right has eight fonts, eight colours (one follows the window you are using), three animation styles, how long to hover before the notch opens, and switches for each tab, alerts, meeting reminders, token counts, the glass and opening at login.
 
 ## Safety
 
@@ -83,4 +77,4 @@ These are single samples of 3 to 8 seconds, so small differences mean little. ma
 
 [CLAUDE.md](CLAUDE.md) is the map of the code, for people and for AI agents: what each file does, how an event travels, and the rules that keep it safe. Run `./test.sh` after a change.
 
-The fonts, Hanken Grotesk and Geist Mono, are under the SIL Open Font License in `resources/fonts/`.
+The fonts are under the SIL Open Font License, with each licence in `resources/fonts/`. They were cut down to Latin letters and resized: Hanken Grotesk (Classic), Fredoka (Bubble), Bricolage Grotesque (Quirky), Unbounded (Wide), Pixelify Sans (Pixel), Caveat (Handwritten), Geist Mono (Code) and a renamed version of Orbitron (Space).

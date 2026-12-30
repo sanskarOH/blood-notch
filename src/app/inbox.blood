@@ -22,12 +22,15 @@ fn State.read(mut s: State, fd: i32) needs { notch.native.Native, std.sys.Net, s
     else if e.kind == "usage" { s.board.count_tokens(e.detail) }
     else if e.kind == "drop" { notch.shelf.add(mut s.shelf, e.detail); let _ = s.save_shelf() }
     else if e.kind == "colour" {
+        // One may still arrive just after another colour was picked.
+        if s.settings.colour != "window" { return }
         let c = [std.num.parse_u64(l) ?? 160 for l in e.detail.lines()]
         if c.len() == 3 { s.hue = [c[0].to_f32(), c[1].to_f32(), c[2].to_f32()]; s.fast_until = s.now + MOVE_NS }
     }
     else {
         let before = [r.id for r in s.board.requests]
         s.board.apply(e, fd, s.now)
+        if e.kind == "Stop" && !s.settings.finished { s.board.alert_until = 0 }
         if !e.log.is_empty() && e.kind != "SessionEnd" { notch.native.Native.usage("${e.log}\0") }
         // Claude Code leaves the helper waiting when the terminal answers first, so let it go.
         for id in before {

@@ -4,7 +4,14 @@ namespace notch
 fn draw_agents(s: State, accent: ui.Color, mut v: ui.View<Msg>) {
     let n = s.board.sessions.len()
     if n == 0 {
-        draw_empty(mut v, "No agents running", "Start Claude Code in Terminal and it shows up here.")
+        if s.link == 1 { draw_empty(mut v, "No agents running", "Start Claude Code in Terminal and it shows up here."); return }
+        let (title, hint) = link_text(s.link)
+        v.col("connect", ui.Box { h: .Fixed(INNER_H), justify: .Center, align: .Center, gap: 4.0 }) { mut v =>
+            say(mut v, "a", title, TEXT, font(17.0, SEMIBOLD))
+            say(mut v, "b", hint, DIM, font(13.5, REGULAR))
+            v.rect("gap", ui.Box { w: .Fixed(1.0), h: .Fixed(10.0) })
+            link_button(s.link, accent, mut v)
+        }
         return
     }
     let row = v.style(ui.Style { radius: 13.0, corners: .Squircle, hover_bg: .Some(RAISED) })
@@ -19,7 +26,7 @@ fn draw_agents(s: State, accent: ui.Color, mut v: ui.View<Msg>) {
                     say(mut v, "p", notch.board.clip(notch.board.project_of(one.cwd), 40), TEXT, font(15.0, SEMIBOLD))
                     let u = one.usage
                     // With its menu open, a session shows what its tokens were.
-                    let line = if s.menu == one.id && u.fresh() > 0 { "${notch.board.tokens(u.sent)} in, ${notch.board.tokens(u.written)} out, ${notch.board.tokens(u.cached)} from cache" }
+                    let line = if s.menu == one.id && s.settings.tokens && u.fresh() > 0 { "${notch.board.tokens(u.sent)} in, ${notch.board.tokens(u.written)} out, ${notch.board.tokens(u.cached)} from cache" }
                         else if one.prompt.is_empty() { "Ready for a prompt" } else { notch.board.clip(one.prompt, 56) }
                     say(mut v, "q", line, DIM, font(13.0, REGULAR))
                 }
@@ -33,7 +40,7 @@ fn draw_agents(s: State, accent: ui.Color, mut v: ui.View<Msg>) {
                 }
                 v.col("n", ui.Box { w: .Hug, align: .End, gap: 2.0 }) { mut v =>
                     say(mut v, "s", note, color, ui.Font { tabular_digits: true, ..font(13.0, MEDIUM) })
-                    if one.usage.fresh() > 0 { say(mut v, "u", "${notch.board.tokens(one.usage.fresh())} tokens", DIM, ui.Font { tabular_digits: true, ..font(13.0, REGULAR) }) }
+                    if s.settings.tokens && one.usage.fresh() > 0 { say(mut v, "u", "${notch.board.tokens(one.usage.fresh())} tokens", DIM, ui.Font { tabular_digits: true, ..font(13.0, REGULAR) }) }
                 }
             }
         }

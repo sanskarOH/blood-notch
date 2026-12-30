@@ -3,16 +3,17 @@ namespace notch
 
 fn draw(_w: Win, s: State, mut v: ui.View<Msg>) {
     let size = s.size()
-    let w = v.spring("w", size.w, MORPH)
-    let h = v.spring("h", size.h, MORPH)
-    let r = v.spring("r", if s.view() is .Idle { 14.0 } else { 30.0 }, MORPH)
-    let sh = v.spring("sh", if s.view() is .Idle { SHOULDER } else { 0.0 }, MORPH)
+    let morph = s.morph()
+    let w = v.spring("w", size.w, morph)
+    let h = v.spring("h", size.h, morph)
+    let r = v.spring("r", if s.view() is .Idle { 14.0 } else { 30.0 }, morph)
+    let sh = v.spring("sh", if s.view() is .Idle { SHOULDER } else { 0.0 }, morph)
     // Sprung, so changing windows glides from one palette to the next.
-    let red = v.spring("red", s.hue[0], MORPH)
-    let green = v.spring("green", s.hue[1], MORPH)
-    let blue = v.spring("blue", s.hue[2], MORPH)
+    let red = v.spring("red", s.hue[0], morph)
+    let green = v.spring("green", s.hue[1], morph)
+    let blue = v.spring("blue", s.hue[2], morph)
     let accent = shade([red, green, blue], 0.84, 40.0, 1.0)
-    let clear = v.spring("clear", if s.glass { 1.0 } else { 0.0 }, MORPH)
+    let clear = v.spring("clear", if s.glass { 1.0 } else { 0.0 }, morph)
     let solid = if s.glass { 1.0 - 0.45 * std.num.clamp(clear, 0.0, 1.0) } else { 1.0 }
     let black = ui.Color.from_rgb(0x000000, 1.0)
     let radii = ui.CornerRadii { bl: r, br: r }
@@ -48,6 +49,7 @@ fn draw(_w: Win, s: State, mut v: ui.View<Msg>) {
                                 draw_agents(s, accent, mut v)
                                 if s.board.index(s.menu) is .Some(i) { draw_menu(s, s.board.sessions[i], mut v) }
                             }
+                            .Settings => v.col("settings", inner) { mut v => draw_settings(s, accent, mut v) }
                             .Music => v.col("music", inner) { mut v => draw_music(s, mut v) }
                             .Shelf => v.stack("shelf", inner) { mut v =>
                                 draw_shelf(s, accent, mut v)
@@ -76,11 +78,12 @@ fn draw_strip(s: State, accent: ui.Color, w: f32, mut v: ui.View<Msg>) {
         if open {
             v.row("tabs", ui.Box { w: .Hug, align: .Center, gap: 4.0 }) { mut v =>
                 symbol(mut v, "agents", "Agents", "terminal.fill", 32.0, 13.0, if s.tab is .Agents { accent } else { FAINT }, .Open(.Agents))
-                symbol(mut v, "music", "Music", "music.note", 32.0, 14.0, if s.tab is .Music { accent } else { FAINT }, .Open(.Music))
-                symbol(mut v, "today", "Today", "calendar", 32.0, 14.0, if s.tab is .Today { accent } else { FAINT }, .Open(.Today))
-                symbol(mut v, "shelf", "Shelf", "tray.fill", 32.0, 14.0, if s.tab is .Shelf { accent } else { FAINT }, .Open(.Shelf))
+                if s.settings.music { symbol(mut v, "music", "Music", "music.note", 32.0, 14.0, if s.tab is .Music { accent } else { FAINT }, .Open(.Music)) }
+                if s.settings.today { symbol(mut v, "today", "Today", "calendar", 32.0, 14.0, if s.tab is .Today { accent } else { FAINT }, .Open(.Today)) }
+                if s.settings.shelf { symbol(mut v, "shelf", "Shelf", "tray.fill", 32.0, 14.0, if s.tab is .Shelf { accent } else { FAINT }, .Open(.Shelf)) }
             }
             v.space()
+            symbol(mut v, "settings", "Settings", "gearshape.fill", 32.0, 13.0, if s.tab is .Settings { accent } else { FAINT }, .Open(.Settings))
             symbol(mut v, "quit", "Quit Notch", "power", 32.0, 12.0, FAINT, .Quit)
         } else {
             v.row("marks", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
@@ -93,12 +96,12 @@ fn draw_strip(s: State, accent: ui.Color, w: f32, mut v: ui.View<Msg>) {
                 v.icon("meeting", "calendar", ui.Size.new(16.0, 16.0), ui.IconSpec { pt_size: 11.5, weight: 2, tint: .Color(accent) })
                 v.rect("mgap", ui.Box { w: .Fixed(4.0) })
                 say(mut v, "soon", "${(left + 59) / 60}m", accent, ui.Font { tabular_digits: true, ..font(12.5, SEMIBOLD) })
-                if s.track.playing { v.rect("gap", ui.Box { w: .Fixed(8.0) }) }
+                if s.playing() { v.rect("gap", ui.Box { w: .Fixed(8.0) }) }
             } else if s.focus_until > 0 {
                 say(mut v, "focus", "${(s.focus_left() + 59) / 60}m", accent, ui.Font { tabular_digits: true, ..font(12.5, SEMIBOLD) })
-                if s.track.playing { v.rect("gap", ui.Box { w: .Fixed(8.0) }) }
+                if s.playing() { v.rect("gap", ui.Box { w: .Fixed(8.0) }) }
             }
-            if s.track.playing { draw_art(s, mut v, 24.0, 6.0) }
+            if s.playing() { draw_art(s, mut v, 24.0, 6.0) }
         }
     }
 }

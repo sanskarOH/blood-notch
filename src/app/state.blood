@@ -1,15 +1,14 @@
 /// Everything the running app remembers, and what follows from it. Nothing here does I/O.
 namespace notch
 
-/// Long enough for `MORPH` to come within a pixel of its end.
+/// Long enough for `MORPH` to come within a pixel of its end. See `State.move_ns` for the body.
 const MOVE_NS: u64 = 430_000_000
 
 /// How long the notch stays open for a meeting about to start.
 const HEADS_NS: u64 = 30_000_000_000
 
-const DWELL_NS: u64 = 60_000_000
 @derive(Copy, Eq) enum Win { Notch }
-@derive(Copy, Eq) enum Tab { Agents, Music, Today, Shelf }
+@derive(Copy, Eq) enum Tab { Agents, Music, Today, Shelf, Settings }
 @derive(Copy, Eq) enum Bar { Song, Volume }
 
 @derive(Copy)
@@ -19,6 +18,12 @@ struct State {
     board: notch.board.Board
     track: notch.spotify.Track
     listener: i32
+    settings: notch.settings.Settings = notch.settings.Settings {}
+    /// The font last handed to Blood.
+    font_of: str = ""
+    /// How the link to Claude Code stands (see `link_text`), and whether Notch opens at login.
+    link: i32 = 1
+    login: bool = false
     /// Open helper connections and what each has sent so far.
     conns: Map<i32, std.bytes.Bytes>
     now: u64
@@ -89,10 +94,19 @@ fn State.arming(s: State) -> bool {
     s.board.requests.len() > 0 && !s.board.can_allow(s.board.requests[0].id, s.now)
 }
 
+/// Whether the closed notch shows what is playing.
+fn State.playing(s: State) -> bool { s.track.playing && s.settings.music }
+
+/// How long the body moves for.
+fn State.move_ns(s: State) -> u64 { if s.settings.motion == "bouncy" { 760_000_000 } else { MOVE_NS } }
+
+fn State.reminds(s: State) -> bool { s.settings.today && s.settings.meetings }
+
 fn State.moving_marks(s: State) -> bool { s.board.count(.Working) + s.board.count(.Waiting) > 0 }
 
 /// Seconds until the next meeting, in the ten minutes before it.
 fn State.soon(s: State) -> Option<u64> {
+    if !s.reminds() { return .None }
     let gone = s.day_age()
     for m in s.day.meetings {
         if m.starts_in > gone && !s.hidden.contains(m.key) { return if m.starts_in - gone <= 601 { .Some(m.starts_in - gone) } else { .None } }
