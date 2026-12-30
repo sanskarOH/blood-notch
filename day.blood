@@ -9,6 +9,19 @@ pub struct Meeting {
     pub time: str
     pub link: str
     pub title: str
+    /// This one date of this meeting.
+    pub key: str
+    /// Who organised it, empty when that is you, and the address that shows it in Calendar.
+    pub mail: str
+    pub page: str
+}
+
+/// Whether a meeting shares time with another one in the list.
+pub fn clashes(all: Vec<Meeting>, at: u64) -> bool {
+    for i in 0..all.len() {
+        if i != at && all[i].starts_in < all[at].ends_in && all[at].starts_in < all[i].ends_in { return true }
+    }
+    false
 }
 
 @derive(Copy, Eq, Show)
@@ -22,7 +35,7 @@ pub struct Day {
     pub meetings: Vec<Meeting> = []
 }
 
-/// The access, the battery, then a meeting per line: starts in, ends in, time, link and title.
+/// The access, the battery, then a meeting per line, with its fields in the order of `Meeting`.
 pub fn parse(text: str) -> Day {
     let d = Day {}
     let l = text.lines()
@@ -32,10 +45,11 @@ pub fn parse(text: str) -> Day {
     d.battery = std.num.parse_u64(l[1].replace("+", "")) ?? 0
     for i in 2..l.len() {
         let f = l[i].split("\t")
-        if f.len() != 5 { continue }
+        if f.len() != 8 { continue }
         d.meetings.push(Meeting {
             starts_in: std.num.parse_u64(f[0]) ?? 0, ends_in: std.num.parse_u64(f[1]) ?? 0
             time: f[2].clone(), link: f[3].clone(), title: f[4].clone()
+            key: f[5].clone(), mail: f[6].clone(), page: f[7].clone()
         })
     }
     d
@@ -51,11 +65,18 @@ pub fn until(seconds: u64) -> str {
 }
 
 test "a day is read, and broken lines are skipped" {
-    let d = parse("given\n84+\n1500\t3300\t10:30 to 11:00\thttps://meet.google.com/abc\tDesign review\nbroken\n0\t60\t9:00 to 9:30\t\tStandup")
+    let d = parse("given\n84+\n1500\t3300\t10:30 to 11:00\thttps://meet.google.com/abc\tDesign review\tk1\tp@x.co\tical://a\nbroken\n0\t60\t9:00 to 9:30\t\tStandup\tk2\t\t")
     assert d.access == .Given && d.battery == 84 && d.charging
     assert d.meetings.len() == 2 && d.meetings[0].starts_in == 1500 && d.meetings[0].title == "Design review"
     assert d.meetings[1].link.is_empty() && d.meetings[1].starts_in == 0
+    assert d.meetings[0].key == "k1" && d.meetings[0].mail == "p@x.co" && d.meetings[1].page.is_empty()
     assert parse("").access == .Unknown && parse("refused\n0").access == .Refused
+}
+
+test "only meetings that share time clash" {
+    let rest = "\tt\t\tn\tk\t\t"
+    let d = parse("given\n0\n0\t1800$rest\n1800\t3600$rest\n3000\t4000$rest")
+    assert !clashes(d.meetings, 0) && clashes(d.meetings, 1) && clashes(d.meetings, 2)
 }
 
 test "countdowns" {

@@ -291,6 +291,13 @@ fn draw_agents(s: State, accent: ui.Color, mut v: ui.View<Msg>) {
 
 const MENU_W: f32 = 212.0
 
+fn menu_card(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x1B1A1E, 1.0)), radius: 13.0, corners: .Squircle
+        border_w: 0.5, border: .Some(LIT), fade_enter: true
+    })
+}
+
 fn menu_item(mut v: ui.View<Msg>, key: str, label: str, symbol: str, color: ui.Color, move msg: Msg) {
     let st = v.style(ui.Style { radius: 8.0, corners: .Squircle, hover_bg: .Some(LIT) })
     v.row(key, ui.Box { h: .Fixed(30.0), align: .Center, gap: 10.0, style: st, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
@@ -303,10 +310,7 @@ fn menu_item(mut v: ui.View<Msg>, key: str, label: str, symbol: str, color: ui.C
 /// What can be done with one session. It opens at the right, clear of the names.
 fn draw_menu(s: State, one: notch.board.Session, mut v: ui.View<Msg>) {
     v.row("over", ui.Box { w: .Fixed(INNER_W), h: .Fixed(INNER_H), justify: .End }) { mut v =>
-        let card = v.style(ui.Style {
-            bg: .Some(ui.Color.from_rgb(0x1B1A1E, 1.0)), radius: 13.0, corners: .Squircle
-            border_w: 0.5, border: .Some(LIT), fade_enter: true
-        })
+        let card = menu_card(mut v)
         v.col("menu", ui.Box { w: .Fixed(MENU_W), h: .Hug, style: card, pad: ui.Insets.all(5.0) }) { mut v =>
             let resume = notch.board.resume_command(one.id, one.cwd)
             if !one.tty.is_empty() { menu_item(mut v, "term", "Open in Terminal", "terminal", TEXT, .Show(one.tty.clone())) }
@@ -405,7 +409,7 @@ const FOCUS_W: f32 = 168.0
 const DAY_W: f32 = INNER_W - FOCUS_W - 32.0
 
 fn draw_today(s: State, accent: ui.Color, mut v: ui.View<Msg>) {
-    v.col("day", ui.Box { w: .Fixed(DAY_W), h: .Fixed(184.0) }) { mut v => draw_meetings(s, accent, mut v) }
+    v.col("day", ui.Box { w: .Fixed(DAY_W), h: .Fixed(INNER_H) }) { mut v => draw_meetings(s, accent, mut v) }
     v.rect("gutter", ui.Box { w: .Fixed(32.0) })
     v.col("focus", ui.Box { w: .Fixed(FOCUS_W), h: .Fixed(184.0) }) { mut v =>
         v.rect("top", ui.Box { h: .Fixed(8.0) })
@@ -437,32 +441,62 @@ fn draw_meetings(s: State, accent: ui.Color, mut v: ui.View<Msg>) {
         pill(mut v, "ask", if s.day.access is .Refused { "Open Settings" } else { "Show my meetings" }, 160.0, RAISED, TEXT, .Calendar)
         return
     }
-    let gone = (s.now - std.num.min(s.day_at, s.now)) / 1_000_000_000
-    let shown: u64 = 0
-    for m in s.day.meetings {
-        if m.ends_in <= gone || shown == 4 { continue }
-        if shown == 0 {
-            say(mut v, "when", notch.day.until(m.starts_in - std.num.min(gone, m.starts_in)), accent, font(13.5, SEMIBOLD))
-            v.rect("g1", ui.Box { h: .Fixed(3.0) })
-            say(mut v, "title", notch.board.clip(m.title, 30), TEXT, font(23.0, SEMIBOLD))
-            v.rect("g2", ui.Box { h: .Fixed(8.0) })
-            v.row("next", ui.Box { h: .Fixed(32.0), align: .Center, gap: 14.0 }) { mut v =>
-                if !m.link.is_empty() { pill(mut v, "join", "Join", 72.0, accent, ui.Color.from_rgb(0x000000, 1.0), .Join(m.link.clone())) }
-                say(mut v, "time", m.time, DIM, font(14.0, REGULAR))
-            }
-            v.space()
-        } else {
-            v.row("m$shown", ui.Box { h: .Fixed(24.0), align: .Center, gap: 14.0 }) { mut v =>
-                say(mut v, "t", m.time, DIM, ui.Font { tabular_digits: true, ..font(13.0, REGULAR) })
-                say(mut v, "n", notch.board.clip(m.title, 28), TEXT, font(13.0, MEDIUM))
-            }
-        }
-        shown += 1
-    }
-    if shown == 0 {
+    let gone = s.day_age()
+    let left: Vec<notch.day.Meeting> = [m.clone() for m in s.day.meetings if m.ends_in > gone && !s.hidden.contains(m.key)]
+    let removed: u64 = 0
+    for m in s.day.meetings { if m.ends_in > gone && s.hidden.contains(m.key) { removed += 1 } }
+    if left.is_empty() {
         say(mut v, "a", "Nothing left today", TEXT, font(23.0, SEMIBOLD))
         v.rect("g1", ui.Box { h: .Fixed(5.0) })
         say(mut v, "b", "Your calendar is clear until midnight.", DIM, font(13.5, REGULAR))
+        v.rect("g2", ui.Box { h: .Fixed(12.0) })
+        if removed > 0 { pill(mut v, "back", "Show $removed removed", 150.0, RAISED, TEXT, .Unhide) }
+        return
+    }
+    let row = v.style(ui.Style { radius: 13.0, corners: .Squircle, hover_bg: .Some(RAISED) })
+    let picked = v.style(ui.Style { radius: 13.0, corners: .Squircle, bg: .Some(RAISED) })
+    v.scroll("meetings", ui.Box { h: .Fixed(INNER_H - 8.0) }) { mut v =>
+        for i in 0..left.len() {
+            let m = left[i]
+            v.row_ix(i, ui.Box { h: .Fixed(ROW_H), align: .Center, gap: 12.0, style: if m.key == s.menu { picked } else { row }, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                v.on_click(.Menu(m.key.clone()))
+                v.on_right_click(.Menu(m.key.clone()))
+                v.col("t", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                    say(mut v, "n", notch.board.clip(m.title, 27), TEXT, font(15.0, SEMIBOLD))
+                    v.row("w", ui.Box { gap: 8.0 }) { mut v =>
+                        say(mut v, "t", m.time, DIM, ui.Font { tabular_digits: true, ..font(13.0, REGULAR) })
+                        if notch.day.clashes(left, i) { say(mut v, "c", "Overlaps", AMBER, font(13.0, REGULAR)) }
+                    }
+                }
+                if i == 0 { say(mut v, "in", notch.day.until(m.starts_in - std.num.min(gone, m.starts_in)), accent, ui.Font { tabular_digits: true, ..font(13.0, MEDIUM) }) }
+                if !m.link.is_empty() {
+                    pill(mut v, "join", "Join", 58.0, if i == 0 { accent } else { LIT }, if i == 0 { ui.Color.from_rgb(0x000000, 1.0) } else { TEXT }, .Join(m.link.clone()))
+                }
+            }
+        }
+        if removed > 0 {
+            v.row("more", ui.Box { h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                pill(mut v, "back", "Show $removed removed", 150.0, RAISED, DIM, .Unhide)
+            }
+        }
+    }
+}
+
+/// Seconds since the calendar was read.
+fn State.day_age(s: State) -> u64 { (s.now - std.num.min(s.day_at, s.now)) / 1_000_000_000 }
+
+fn draw_meeting_menu(m: notch.day.Meeting, mut v: ui.View<Msg>) {
+    v.row("over", ui.Box { w: .Fixed(INNER_W), h: .Fixed(INNER_H), justify: .End }) { mut v =>
+        let card = menu_card(mut v)
+        v.col("menu", ui.Box { w: .Fixed(MENU_W), h: .Hug, style: card, pad: ui.Insets.all(5.0) }) { mut v =>
+            if !m.link.is_empty() {
+                menu_item(mut v, "join", "Join", "video", TEXT, .Join(m.link.clone()))
+                menu_item(mut v, "copy", "Copy link", "link", TEXT, .Copy(m.link.clone()))
+            }
+            if !m.mail.is_empty() { menu_item(mut v, "mail", "Email the organiser", "envelope", TEXT, .Mail(m.mail.clone(), m.title.clone())) }
+            if !m.page.is_empty() { menu_item(mut v, "page", "Open in Calendar", "calendar", TEXT, .Page(m.page.clone())) }
+            menu_item(mut v, "hide", "Remove from Notch", "xmark.circle", CORAL, .Hide(m.key.clone()))
+        }
     }
 }
 
@@ -520,7 +554,10 @@ fn draw(_w: Win, s: State, mut v: ui.View<Msg>) {
                                 if s.board.index(s.menu) is .Some(i) { draw_menu(s, s.board.sessions[i], mut v) }
                             }
                             .Music => v.col("music", inner) { mut v => draw_music(s, mut v) }
-                            .Today => v.row("today", inner) { mut v => draw_today(s, accent, mut v) }
+                            .Today => v.stack("today", inner) { mut v =>
+                                v.row("day", ui.Box { w: .Fixed(INNER_W) }) { mut v => draw_today(s, accent, mut v) }
+                                for m in s.day.meetings { if m.key == s.menu && !s.menu.is_empty() { draw_meeting_menu(m, mut v) } }
+                            }
                         }
                     }
                 }

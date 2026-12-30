@@ -162,6 +162,26 @@ static NSString *one_line(NSString *s) {
     return [[s componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet] componentsJoinedByString:@" "];
 }
 
+/// The organiser's address, or nothing when that is this user.
+static NSString *organiser_of(EKEvent *e) {
+    NSString *u = e.organizer.isCurrentUser ? nil : e.organizer.URL.absoluteString;
+    return [u.lowercaseString hasPrefix:@"mailto:"] ? [u substringFromIndex:7].stringByRemovingPercentEncoding ?: @"" : @"";
+}
+
+/// The address Calendar gives an event. One date of a repeating meeting is named by its time.
+static NSString *page_of(EKEvent *e) {
+    NSString *when = @"";
+    if (e.hasRecurrenceRules && e.occurrenceDate) {
+        NSDateFormatter *f = [NSDateFormatter new];
+        f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        f.timeZone = [NSTimeZone timeZoneWithAbbreviation:@"UTC"];
+        f.dateFormat = @"yyyyMMdd'T'HHmmss'Z/'";
+        when = [f stringFromDate:e.occurrenceDate];
+    }
+    NSString *id = [e.calendarItemIdentifier stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet characterSetWithCharactersInString:@"-0123456789ABCDEFabcdef"]];
+    return [NSString stringWithFormat:@"ical://ekevent/%@%@?method=show&options=more", when, id];
+}
+
 static void read_day(EKEventStore *store) {
     EKAuthorizationStatus a = [EKEventStore authorizationStatusForEntityType:EKEntityTypeEvent];
     NSMutableArray *out = [@[a == EKAuthorizationStatusFullAccess ? @"given" : a == EKAuthorizationStatusNotDetermined ? @"unknown" : @"refused", battery()] mutableCopy];
@@ -174,12 +194,14 @@ static void read_day(EKEventStore *store) {
         NSArray *events = [[store eventsMatchingPredicate:[store predicateForEventsWithStartDate:now endDate:end calendars:nil]]
                            sortedArrayUsingSelector:@selector(compareStartDateWithEvent:)];
         for (EKEvent *e in events) {
-            if (e.allDay || e.status == EKEventStatusCanceled || e.endDate.timeIntervalSinceNow <= 0 || out.count >= 12) continue;
+            if (e.allDay || e.status == EKEventStatusCanceled || e.endDate.timeIntervalSinceNow <= 0 || out.count >= 42) continue;
             BOOL declined = NO;
             for (EKParticipant *p in e.attendees) declined |= p.isCurrentUser && p.participantStatus == EKParticipantStatusDeclined;
             if (declined) continue;
-            [out addObject:[NSString stringWithFormat:@"%.0f\t%.0f\t%@ to %@\t%@\t%@", MAX(0, e.startDate.timeIntervalSinceNow), e.endDate.timeIntervalSinceNow,
-                            one_line([f stringFromDate:e.startDate]), one_line([f stringFromDate:e.endDate]), link_in(e), one_line(e.title ?: @"Untitled")]];
+            [out addObject:[NSString stringWithFormat:@"%.0f\t%.0f\t%@ to %@\t%@\t%@\t%@\t%@\t%@", MAX(0, e.startDate.timeIntervalSinceNow), e.endDate.timeIntervalSinceNow,
+                            one_line([f stringFromDate:e.startDate]), one_line([f stringFromDate:e.endDate]), link_in(e), one_line(e.title ?: @"Untitled"),
+                            one_line([NSString stringWithFormat:@"%.0f %@", (e.occurrenceDate ?: e.startDate).timeIntervalSince1970, e.calendarItemExternalIdentifier ?: @""]),
+                            one_line(organiser_of(e)), one_line(page_of(e))]];
         }
     }
     NSString *text = [out componentsJoinedByString:@"\n"];
@@ -208,6 +230,25 @@ void notch_day(uint32_t ask) {
 
 void notch_join(const char *link) {
     NSURL *u = meeting_link(@(link));
+    if (u) [NSWorkspace.sharedWorkspace openURL:u];
+}
+
+void notch_page(const char *link) {
+    NSURL *u = [NSURL URLWithString:@(link)];
+    if ([u.scheme isEqualToString:@"ical"]) [NSWorkspace.sharedWorkspace openURL:u];
+}
+
+/// Opens a draft in the mail app. An invitation chose the address, so it may only be a plain one.
+static NSURL *mail_link(NSString *to, NSString *about) {
+    NSRange ok = [to rangeOfString:@"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\z" options:NSRegularExpressionSearch];
+    if (ok.location == NSNotFound) return nil;
+    NSString *subject = [about stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.alphanumericCharacterSet];
+    NSString *addr = [to stringByReplacingOccurrencesOfString:@"%" withString:@"%25"];
+    return [NSURL URLWithString:[NSString stringWithFormat:@"mailto:%@?subject=%@", addr, subject]];
+}
+
+void notch_mail(const char *to, const char *about) {
+    NSURL *u = mail_link(@(to), @(about));
     if (u) [NSWorkspace.sharedWorkspace openURL:u];
 }
 

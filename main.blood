@@ -16,6 +16,8 @@ enum Msg {
     Open(Tab), Allow(i32), Deny(i32), Show(str), Spotify(str), Quit
     /// Asks for the calendar, joins a meeting, and starts a focus timer in minutes, where 0 stops it.
     Calendar, Join(str), Focus(u64)
+    /// Shows a meeting in Calendar, drafts a mail about it, and takes it off the list or brings all back.
+    Page(str), Mail(str, str), Hide(str), Unhide
     /// The right-click menu of a session, and what is in it.
     Menu(str), Folder(str), Copy(str), Mute(str), End(str)
     /// A click on empty notch: nothing to do.
@@ -51,6 +53,8 @@ struct State {
     tab: Tab = .Agents
     day: notch.day.Day = notch.day.Day {}
     day_at: u64 = 0
+    /// Meetings taken off the list. The calendar still has them.
+    hidden: Vec<str> = []
     focus_until: u64 = 0
     /// The bar being dragged and how far along it is.
     drag: Option<(Bar, f32)> = .None
@@ -196,6 +200,14 @@ fn State.answer(mut s: State, fd: i32, word: str) needs { std.sys.Net } {
     s.drop_conn(fd)
 }
 
+fn hidden_path() -> str needs { std.sys.Env } { "${notch.hook.socket_dir()}/removed-meetings" }
+
+fn State.save_hidden(s: State) needs { std.sys.Fs, std.sys.Env } {
+    let text = ""
+    for k in s.hidden { text = "$text$k\n" }
+    let _ = try std.sys.Fs.write_atomic(hidden_path(), std.bytes.of_str(text).view_of())
+}
+
 fn State.read(mut s: State, fd: i32) needs { std.sys.Net } {
     let rx = s.conns.remove(fd) ?? std.bytes.Bytes.new()
     let f = std.os.from_raw(fd)
@@ -233,7 +245,7 @@ fn State.prune(mut s: State) needs { std.sys.Process } {
     for id in gone { s.board.forget(id, s.now) }
 }
 
-fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { notch.hook.Native, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } {
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { notch.hook.Native, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env } {
     s.now = std.sys.Clock.now()
     match move msg {
         .Connect => {
@@ -270,6 +282,15 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { notch.hook.Na
         }
         .Calendar => notch.hook.Native.day(1)
         .Join(link) => notch.hook.Native.join("$link\0")
+        .Page(link) => notch.hook.Native.page("$link\0")
+        .Mail(to, about) => notch.hook.Native.mail("$to\0", "$about\0")
+        .Hide(key) => {
+            // Yesterday's keys are dropped here, so the file stays small.
+            let keep: Vec<str> = [m.key.clone() for m in s.day.meetings if m.key == key || s.hidden.contains(m.key)]
+            s.hidden = keep
+            s.save_hidden()
+        }
+        .Unhide => { s.hidden = []; s.save_hidden() }
         .Focus(minutes) => s.focus_until = if minutes == 0 { 0 } else { s.now + minutes * 60_000_000_000 }
         .Quit => cmds.quit()
         .Open(tab) => s.tab = tab
@@ -317,6 +338,8 @@ fn app() -> u8 needs { std.sys.Host, ui.WindowHost, notch.hook.Native } fails { 
         board: notch.board.Board {}, track: notch.mac.Track {}, listener
         conns: Map.new(), now: std.sys.Clock.now(), pointer: Atomic.new(false), asked: Atomic.new(0), exact: Atomic.new(false)
     }
+    let gone: Option<str> = try std.sys.Fs.read_text(hidden_path())
+    if gone is .Some(text) { s.hidden = [k.clone() for k in text.lines() if !k.is_empty()] }
     let watching = false
     while r.next(mut s, shell, draw, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {
         s.now = std.sys.Clock.now()
