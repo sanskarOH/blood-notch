@@ -9,7 +9,7 @@ A Mac notch that shows your Claude Code sessions and lets you allow or deny thei
 open build/Notch.app
 ```
 
-Hover over the notch to open it. The Agents tab lists sessions (click one to open its Terminal tab) and the Music tab shows and controls Spotify. The open panel is glass, and its colours follow the window you are using.
+Hover over the notch to open it. The Agents tab lists sessions (click one to open its Terminal tab, or right-click for more, including End session) and the Music tab shows and controls Spotify. The open panel is glass, and its colours follow the window you are using.
 
 macOS asks before the app may control Terminal and Spotify, and for Screen Recording, which the window colours need. Without that the notch stays violet. To keep these permissions across rebuilds, create a code signing certificate called `Notch Local Signing` in Keychain Access; `build.sh` uses it when it is there.
 

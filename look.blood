@@ -266,11 +266,13 @@ fn draw_agents(s: State, accent: ui.Color, mut v: ui.View<Msg>) {
             let one = s.board.sessions[i]
             v.row_ix(i, ui.Box { h: .Fixed(ROW_H), align: .Center, gap: 14.0, style: row, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                 if !one.tty.is_empty() { v.on_click(.Show(one.tty.clone())) }
+                v.on_right_click(.Menu(one.id.clone()))
                 draw_glyph(mut v, "g", glyph_of(one), accent)
                 v.col("t", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                     say(mut v, "p", notch.board.clip(notch.board.project_of(one.cwd), 40), TEXT, font(15.0, SEMIBOLD))
                     say(mut v, "q", if one.prompt.is_empty() { "Ready for a prompt" } else { notch.board.clip(one.prompt, 64) }, DIM, font(13.0, REGULAR))
                 }
+                if one.muted { v.icon("muted", "bell.slash.fill", ui.Size.new(16.0, 16.0), ui.IconSpec { pt_size: 11.0, tint: .Color(FAINT) }) }
                 let age = notch.board.duration(s.now - std.num.min(one.since, s.now))
                 let (note, color) = match one.status {
                     .Working => (age, accent)
@@ -280,6 +282,36 @@ fn draw_agents(s: State, accent: ui.Color, mut v: ui.View<Msg>) {
                 }
                 say(mut v, "s", note, color, ui.Font { tabular_digits: true, ..font(13.0, MEDIUM) })
             }
+        }
+    }
+}
+
+const MENU_W: f32 = 212.0
+
+fn menu_item(mut v: ui.View<Msg>, key: str, label: str, symbol: str, color: ui.Color, move msg: Msg) {
+    let st = v.style(ui.Style { radius: 8.0, corners: .Squircle, hover_bg: .Some(LIT) })
+    v.row(key, ui.Box { h: .Fixed(30.0), align: .Center, gap: 10.0, style: st, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+        v.on_click(move msg)
+        v.icon("i", symbol, ui.Size.new(16.0, 16.0), ui.IconSpec { pt_size: 12.0, weight: 1, tint: .Color(color) })
+        say(mut v, "l", label, color, font(13.0, MEDIUM))
+    }
+}
+
+/// What can be done with one session. It opens at the right, clear of the names.
+fn draw_menu(s: State, one: notch.board.Session, mut v: ui.View<Msg>) {
+    v.row("over", ui.Box { w: .Fixed(INNER_W), h: .Fixed(INNER_H), justify: .End }) { mut v =>
+        let card = v.style(ui.Style {
+            bg: .Some(ui.Color.from_rgb(0x1B1A1E, 1.0)), radius: 13.0, corners: .Squircle
+            border_w: 0.5, border: .Some(LIT), fade_enter: true
+        })
+        v.col("menu", ui.Box { w: .Fixed(MENU_W), h: .Hug, style: card, pad: ui.Insets.all(5.0) }) { mut v =>
+            let resume = notch.board.resume_command(one.id, one.cwd)
+            if !one.tty.is_empty() { menu_item(mut v, "term", "Open in Terminal", "terminal", TEXT, .Show(one.tty.clone())) }
+            if one.cwd.starts_with("/") { menu_item(mut v, "folder", "Open folder", "folder", TEXT, .Folder(one.cwd.clone())) }
+            if !one.prompt.is_empty() { menu_item(mut v, "prompt", "Copy last prompt", "text.quote", TEXT, .Copy(one.prompt.clone())) }
+            if !resume.is_empty() { menu_item(mut v, "resume", "Copy resume command", "arrow.clockwise", TEXT, .Copy(resume)) }
+            menu_item(mut v, "mute", if one.muted { "Unmute alerts" } else { "Mute alerts" }, if one.muted { "bell" } else { "bell.slash" }, TEXT, .Mute(one.id.clone()))
+            if one.pid > 0 { menu_item(mut v, "end", if s.ending { "Click again to end" } else { "End session" }, "xmark.circle", CORAL, .End(one.id.clone())) }
         }
     }
 }
@@ -383,7 +415,10 @@ fn draw(_w: Win, s: State, mut v: ui.View<Msg>) {
                         .Alert => draw_alert(s, accent, w, mut v)
                         .Request => v.col("request", inner) { mut v => draw_request(s, s.board.requests[0], mut v) }
                         .Panel => match s.tab {
-                            .Agents => v.col("agents", inner) { mut v => draw_agents(s, accent, mut v) }
+                            .Agents => v.stack("agents", inner) { mut v =>
+                                draw_agents(s, accent, mut v)
+                                if s.board.index(s.menu) is .Some(i) { draw_menu(s, s.board.sessions[i], mut v) }
+                            }
                             .Music => v.col("music", inner) { mut v => draw_music(s, mut v) }
                             .Today => v.col("today", inner) { mut v => draw_empty(mut v, "Today", "Meetings and the focus timer arrive in a later step.") }
                         }

@@ -28,6 +28,8 @@ pub struct Session {
     pub prompt: str = ""
     pub asked_at: u64 = 0
     pub since: u64 = 0
+    /// Finishes and questions are shown by its mark alone. Permission requests still open.
+    pub muted: bool = false
 }
 
 /// `id` is the helper's connection: closing it withdraws the request.
@@ -136,6 +138,7 @@ pub fn Board.apply(mut b: Board, e: Event, conn: i32, now: u64) {
                 id: conn, session: e.session.clone(), project, tool: e.tool.clone(), detail: e.detail.clone()
             })
         } else {
+            if b.sessions[i].muted { return }
             b.alert = "$project needs you in Terminal"
             b.alert_failed = false
             b.alert_until = now + ALERT_NS
@@ -152,11 +155,22 @@ pub fn Board.apply(mut b: Board, e: Event, conn: i32, now: u64) {
     } else if e.kind == "Stop" || e.kind == "StopFailure" {
         // The turn is over, so nothing it asked for can still be open.
         b.keep_requests(now) { r => r.session != e.session }
+        if b.sessions[i].muted { return }
         b.alert_failed = e.kind == "StopFailure"
         let took = if b.sessions[i].asked_at > 0 { " after ${duration(now - b.sessions[i].asked_at)}" } else { "" }
         b.alert = if b.alert_failed { "$project stopped with an error$took" } else { "$project finished$took" }
         b.alert_until = now + ALERT_NS
     }
+}
+
+/// The Terminal command that picks a session up again, or nothing for an id that is not plain.
+pub fn resume_command(id: str, cwd: str) -> str {
+    if id.is_empty() || !cwd.starts_with("/") { return "" }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c == '-' && i > 0)) { return "" }
+    }
+    "cd '${cwd.replace("'", "'\\''")}' && claude --resume $id"
 }
 
 /// A length of time at a glance: `8s`, `3m 12s`, `2h 5m`.

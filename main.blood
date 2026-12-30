@@ -10,6 +10,8 @@ namespace notch
 enum Msg {
     Connect, Read(i32), Tick
     Open(Tab), Allow(i32), Deny(i32), Show(str), Spotify(str), Quit
+    /// The right-click menu of a session, and what is in it.
+    Menu(str), Folder(str), Copy(str), Mute(str), End(str)
     /// A click on empty notch: nothing to do.
     Background
 }
@@ -24,6 +26,8 @@ struct State {
     hover: bool = false
     /// Written while drawing, read by the loop: the pointer is over the notch.
     pointer: Atomic<bool>
+    /// Blood lost the pointer because what it was on went away, but it has not left the panel.
+    held: bool = false
     screen: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 1512.0, h: 982.0 }
     notch_x: f32 = 663.5
     notch_w: f32 = 185.0
@@ -39,6 +43,9 @@ struct State {
     tint: ui.Color = ui.Color.srgb(230, 228, 224, 1.0)
     track_at: u64 = 0
     tab: Tab = .Agents
+    /// The session whose menu is open, and whether End was clicked once.
+    menu: str = ""
+    ending: bool = false
     /// The colour of the window in use, which the palette follows.
     hue: [f32; 3] = [160.0, 140.0, 255.0]
     /// Whether the window is exactly the body, and whether the glass behind it is on.
@@ -145,7 +152,7 @@ fn shell(s: State, mut sh: ui.app.Shell<Win, Msg>) {
     let h = if s.settled == size.w.to_u32() { size.h } else { std.num.max(size.h, MOVABLE_H) }
     s.asked.store(size.w.to_u32(), .Relaxed)
     s.exact.store(s.now >= s.moving_until, .Relaxed)
-    if s.settled != size.w.to_u32() || s.now < s.moving_until || s.arming() || s.wants_glass() != s.glass || s.moving_marks() && !s.lit && !(s.view() is .Panel) || s.entered > 0 && !s.hover { sh.frame() }
+    if s.held || s.settled != size.w.to_u32() || s.now < s.moving_until || s.arming() || s.wants_glass() != s.glass || s.moving_marks() && !s.lit && !(s.view() is .Panel) || s.entered > 0 && !s.hover { sh.frame() }
     sh.window_with(.Notch, "Notch", ui.app.WindowSpec {
         kind: .OverlayHud {
             // Any lower and the menu bar takes the pointer, so hovering the strip does nothing.
@@ -215,7 +222,7 @@ fn State.prune(mut s: State) needs { std.sys.Process } {
     for id in gone { s.board.forget(id, s.now) }
 }
 
-fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } {
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { notch.hook.Native, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock } {
     s.now = std.sys.Clock.now()
     match move msg {
         .Connect => {
@@ -223,9 +230,10 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Unix,
             let got: Option<i32> = try { std.os.into_raw(std.sys.Unix.accept(l)?) }
             let _ = std.os.into_raw(move l)
             if got is .Some(fd) { s.conns.insert(fd, std.bytes.Bytes.new()) }
+            return
         }
-        .Read(fd) => s.read(fd)
-        .Tick => s.prune()
+        .Read(fd) => { s.read(fd); return }
+        .Tick => { s.prune(); return }
         .Allow(fd) => if s.board.can_allow(fd, s.now) { s.answer(fd, "allow") }
         .Deny(fd) => s.answer(fd, "deny")
         .Show(tty) => notch.mac.show_terminal(tty)
@@ -236,7 +244,20 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Unix,
         .Quit => cmds.quit()
         .Open(tab) => s.tab = tab
         .Background => {}
+        .Menu(id) => { s.menu = id; s.ending = false; return }
+        .Folder(cwd) => notch.mac.show_folder(cwd)
+        .Copy(text) => notch.hook.Native.copy("$text\0")
+        .Mute(id) => if s.board.index(id) is .Some(i) { s.board.sessions[i].muted = !s.board.sessions[i].muted }
+        .End(id) => {
+            if !s.ending { s.ending = true; return }
+            if s.board.index(id) is .Some(i) {
+                let _ = notch.hook.Native.end(s.board.sessions[i].pid.to_i32(), "${s.board.sessions[i].tty}\0")
+            }
+        }
     }
+    // Any click but the ones above is done with the menu.
+    s.menu = ""
+    s.ending = false
 }
 
 fn app() -> u8 needs { std.sys.Host, ui.WindowHost, notch.hook.Native } fails { std.sys.IoError } {
@@ -269,11 +290,13 @@ fn app() -> u8 needs { std.sys.Host, ui.WindowHost, notch.hook.Native } fails { 
     let watching = false
     while r.next(mut s, shell, draw, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {
         s.now = std.sys.Clock.now()
-        if s.pointer.load(.Relaxed) { if s.entered == 0 { s.entered = s.now } } else { s.entered = 0 }
+        s.held = s.hover && !s.pointer.load(.Relaxed) && notch.hook.Native.over() != 0
+        if s.pointer.load(.Relaxed) || s.held { if s.entered == 0 { s.entered = s.now } } else { s.entered = 0 }
         let was = s.hover
         s.hover = s.entered > 0 && s.now >= s.entered + DWELL_NS
         // Seeking in Spotify sends no event, so the song is read again as the panel opens.
         if s.hover && !was { notch.mac.start(program, ["spotify"]) }
+        if !s.hover { s.menu = "" }
         s.follow()
         s.settled = s.asked.load(.Relaxed)
         let cover = if s.track.art != s.art_of { load_art(s.track.art) } else { Option<notch.mac.Picture>.None }

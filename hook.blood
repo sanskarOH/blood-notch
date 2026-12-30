@@ -60,6 +60,9 @@ pub fn parse(json: [u8]) -> notch.board.Event fails { std.json.Bad } {
 pub extern service Native {
     fn watch(@ptr socket: [u8], @ptr program: [u8]) = "notch_watch"
     fn lights(v: [f32]) = "notch_lights"
+    fn copy(@ptr text: [u8]) = "notch_copy"
+    fn end(pid: i32, @ptr tty: [u8]) -> i32 = "notch_end"
+    fn over() -> i32 = "notch_over"
     fn prepare() = "notch_prepare"
     fn pace(fast: u32) = "notch_pace"
     fn terminal(mut out: [u8]) -> i32 = "notch_terminal"

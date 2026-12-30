@@ -121,6 +121,11 @@ pub fn spotify(verb: str) needs { std.sys.Process } {
     start("/usr/bin/osascript", ["-e", "tell application \"Spotify\" to $verb"])
 }
 
+/// Shows a folder in Finder. Anything that is not a plain path from the root is ignored.
+pub fn show_folder(path: str) needs { std.sys.Process } {
+    if path.starts_with("/") { start("/usr/bin/open", ["-a", "Finder", path.clone()]) }
+}
+
 /// Brings the Terminal tab that runs on `tty` to the front.
 pub fn show_terminal(tty: str) needs { std.sys.Process } {
     start("/usr/bin/osascript", [

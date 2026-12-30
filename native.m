@@ -146,6 +146,18 @@ void notch_pace(uint32_t fast) {
     g_link.preferredFrameRateRange = fast ? CAFrameRateRangeMake(80, 120, 120) : CAFrameRateRangeMake(24, 24, 24);
 }
 
+static NSWindow *notch_window(void) {
+    NSWindow *win = nil;
+    for (NSWindow *w in NSApp.windows) if (w.level == NSPopUpMenuWindowLevel && w.visible) win = w;
+    return win;
+}
+
+/// Whether the pointer is really over the notch window.
+int32_t notch_over(void) {
+    NSWindow *win = notch_window();
+    return win && NSPointInRect(NSEvent.mouseLocation, win.frame);
+}
+
 // Lights -------------------------------------------------------------------------------------------
 
 @interface NotchLights : NSView
@@ -194,8 +206,7 @@ static CAShapeLayer *ring(CGFloat x, CGFloat y, CGFloat radius, CGFloat sweep, C
 /// 1 travels, 2 breathes); four marks (0 none, 1 spins, 2 pulses); two spare. All zero hides them.
 void notch_lights(const float *v, size_t n) {
     if (n != LIGHTS || memcmp(v, g_last, sizeof g_last) == 0) return;
-    NSWindow *win = nil;
-    for (NSWindow *w in NSApp.windows) if (w.level == NSPopUpMenuWindowLevel && w.visible) win = w;
+    NSWindow *win = notch_window();
     if (!win.contentView) return;
     memcpy(g_last, v, sizeof g_last);
     if (!g_lights) {
@@ -245,6 +256,24 @@ void notch_lights(const float *v, size_t n) {
     CGColorRelease(accent);
     CGColorRelease(amber);
     [CATransaction commit];
+}
+
+// The session menu ---------------------------------------------------------------------------------
+
+void notch_copy(const char *text) {
+    [NSPasteboard.generalPasteboard clearContents];
+    [NSPasteboard.generalPasteboard setString:@(text) forType:NSPasteboardTypeString];
+}
+
+/// Asks a Claude Code process to finish. Does nothing unless `pid` is still this user's Claude Code
+/// on the terminal the session had, since process numbers are used again. 1 when asked.
+int32_t notch_end(int32_t pid, const char *tty) {
+    struct proc_bsdinfo p;
+    char path[PROC_PIDPATHINFO_MAXSIZE] = {0};
+    if (pid <= 1 || proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &p, sizeof p) != sizeof p || p.pbi_uid != getuid()) return 0;
+    char *on = p.e_tdev ? devname((dev_t)p.e_tdev, S_IFCHR) : NULL;
+    if (!on || strcmp(on, tty) != 0 || proc_pidpath(pid, path, sizeof path) <= 0 || !strcasestr(path, "claude")) return 0;
+    return kill(pid, SIGTERM) == 0;
 }
 
 // The hook helper ----------------------------------------------------------------------------------

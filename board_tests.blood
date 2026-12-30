@@ -88,3 +88,20 @@ test "clip counts characters, not bytes" {
     assert notch.board.clip("a\nb", 9) == "a b"
     assert notch.board.project_of("/Users/me/x/") == "x"
 }
+
+test "a muted session raises no alert but can still ask" {
+    let b = notch.board.Board {}
+    b.apply(ev("UserPromptSubmit", "a"), 1, 0)
+    b.sessions[0].muted = true
+    b.apply(ev("Stop", "a"), 1, 0)
+    assert b.alert_until == 0 && status(b, "a") == .Some(.Done)
+    b.apply(ev("PermissionRequest", "a"), 5, 0)
+    assert b.requests.len() == 1
+}
+
+test "a resume command cannot carry anything else" {
+    assert notch.board.resume_command("ab-12", "/w/it's") == "cd '/w/it'\\''s' && claude --resume ab-12"
+    assert notch.board.resume_command("a; rm x", "/w") == ""
+    assert notch.board.resume_command("--x", "/w") == ""
+    assert notch.board.resume_command("a", "w") == ""
+}
