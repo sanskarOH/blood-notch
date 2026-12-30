@@ -1,29 +1,45 @@
 # Blood Notch
 
-A Mac notch that shows your Claude Code sessions and lets you allow or deny their permission requests. It also shows and controls Spotify. Written in [Blood](https://github.com/anomalyco/blood) 0.0.26.
+Your Mac's notch, showing what your Claude Code sessions are doing. Allow or deny their requests without going back to Terminal, control Spotify, join the next meeting, and keep files on a shelf. It is a 2.8 MB download that uses almost no CPU while closed, written in [Blood](https://github.com/anomalyco/blood).
 
-## Build and run
+![A permission request in the notch, with Deny and Allow buttons](docs/request.png)
 
-You need macOS 15 or later (tested only on 26.4), Blood 0.0.26 and Apple's command line tools (`xcode-select --install`). It was made on a Mac with a camera notch.
+| | |
+|---|---|
+| ![Three sessions with their tokens](docs/agents.png) | ![A song playing](docs/music.png) |
+| ![Today's meetings and a focus timer](docs/today.png) | ![Files, a folder, a link and text on the shelf](docs/shelf.png) |
 
-```sh
-./build.sh
-open build/Notch.app
-```
+## Install
 
-Hover over the notch to open it. The Agents tab lists sessions (click one to open its Terminal tab, or right-click for more, including End session) with the tokens each has used, the Music tab shows and controls Spotify, and the Today tab lists the meetings left today, each with a Join button, next to a focus timer and the battery. Right-click a meeting to copy its link, write to the organiser, open it in Calendar or take it off this list. Two minutes before a meeting the notch opens with a Join button, which also pauses Spotify. Drag files, links, text or images onto the notch to keep them on the Shelf tab, and drag them out into any app: a chat, a web page, an address bar. This works from Finder, from editors such as VS Code, and from apps that make the file only when it is dropped. The shelf remembers where a file is; it never moves or deletes yours. Things with no file of their own, such as an image from a page, are saved in `~/.blood-notch/dropped` until you take them off the shelf. The open panel is glass, and its colours follow the window you are using.
+You need a Mac with Apple silicon and macOS 15 or later. It has only been run on macOS 26.4, on a Mac with a camera notch.
 
-Meetings come from the Calendar app, so a Google calendar shows up once its account is added there. Notch asks for the calendar only when you click "Show my meetings", and never changes it. All-day events are left out.
+1. Download `Notch-<version>.dmg` from [Releases](https://github.com/sanskarOH/blood-notch/releases), open it, and drag Notch to Applications.
+2. Open Notch. macOS stops it the first time, because the app is not registered with Apple. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+3. Hover over the notch and click **Connect**.
 
-macOS asks before the app may control Terminal and Spotify. It asks for Screen Recording only if you choose the colour that matches the window in use. To keep these permissions across rebuilds, create a code signing certificate called `Notch Local Signing` in Keychain Access; `build.sh` uses it when it is there.
+Each release has a `.sha256` file to check the download against. If you would rather not trust a download, build it yourself; it takes one command.
 
 ## Connect Claude Code
 
-Open the Agents tab and click **Connect**. Notch saves a dated copy of `~/.claude/settings.json`, then adds one hook for each of eight events and leaves the rest of the file as it was. Sessions started after that show up. To undo it, open Settings (the gear) and click **Disconnect**. If you delete the app without disconnecting, the hooks do nothing.
+Connect saves a dated copy of `~/.claude/settings.json`, then adds one hook for each of eight events and leaves the rest of the file as it was. Sessions started after that show up. Terminal is the only terminal app whose tabs it can bring forward.
+
+**To remove Notch,** click **Disconnect** in Settings, quit with the power button, and delete the app and the folder `~/.blood-notch`. If you delete the app without disconnecting, the hooks do nothing.
+
+## What it does
+
+- **Agents:** every session, what it was asked, how long it has been working and the tokens it has used. Click one to open its Terminal tab; right-click for more, including End session.
+- **Requests:** the notch opens with the exact command or change. Allow or deny it there, or answer in Terminal as always.
+- **Music:** what Spotify is playing, with its controls.
+- **Today:** the meetings left today with Join buttons, a focus timer and the battery. The notch opens two minutes before a meeting. Right-click a meeting to write to the organiser, open it in Calendar, or hide it here.
+- **Shelf:** drag files, links, text or images onto the notch, and out again into any app: a chat, a web page, an editor. Your files are never moved or deleted.
+
+Meetings come from the Calendar app, so a Google calendar shows up once its account is added there. Notch asks for the calendar only when you click "Show my meetings", and never changes it. macOS asks before the app may control Terminal and Spotify. Screen Recording is asked for only if you choose the colour that matches the window in use.
 
 ## Settings
 
 The gear at the top right has eight fonts, eight colours (one follows the window you are using), three animation styles, how long to hover before the notch opens, and switches for each tab, alerts, meeting reminders, token counts, the glass and opening at login.
+
+![The Settings tab](docs/settings.png)
 
 ## Safety
 
@@ -73,8 +89,23 @@ What the work on speed changed, before the Today and Shelf tabs were added:
 
 These are single samples of 3 to 8 seconds, so small differences mean little. macOS's own screen drawing is not in the first table: it depends on whatever else is on screen, and moved between 7% and 25% during the run.
 
+## Build it yourself
+
+You need Apple's command line tools (`xcode-select --install`) and [Blood](https://github.com/anomalyco/blood) 0.0.26.
+
+```sh
+./build.sh
+open build/Notch.app
+```
+
+To keep macOS permissions across rebuilds, create a code signing certificate called `Notch Local Signing` in Keychain Access; `build.sh` uses it when it is there. `./release.sh` tests, builds and packs the disk image.
+
 ## Contributing
 
-[CLAUDE.md](CLAUDE.md) is the map of the code, for people and for AI agents: what each file does, how an event travels, and the rules that keep it safe. Run `./test.sh` after a change.
+See [CONTRIBUTING.md](CONTRIBUTING.md), and [CLAUDE.md](CLAUDE.md) for the map of the code. Report security problems privately, as [SECURITY.md](SECURITY.md) says.
 
-The fonts are under the SIL Open Font License, with each licence in `resources/fonts/`. They were cut down to Latin letters and resized: Hanken Grotesk (Classic), Fredoka (Bubble), Bricolage Grotesque (Quirky), Unbounded (Wide), Pixelify Sans (Pixel), Caveat (Handwritten), Geist Mono (Code) and a renamed version of Orbitron (Space).
+## Licence
+
+[MIT](LICENSE). The fonts are under the SIL Open Font License, with each licence in `resources/fonts/`. They were cut down to Latin letters and resized: Hanken Grotesk (Classic), Fredoka (Bubble), Bricolage Grotesque (Quirky), Unbounded (Wide), Pixelify Sans (Pixel), Caveat (Handwritten), Geist Mono (Code) and a renamed version of Orbitron (Space).
+
+This is an independent project. It is not made or endorsed by Anthropic, Apple or Spotify, whose names are used only to say what it works with.

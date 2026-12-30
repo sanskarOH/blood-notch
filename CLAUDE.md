@@ -7,6 +7,7 @@ A Mac app that lives in the camera notch. It shows Claude Code sessions, answers
 ```sh
 ./test.sh                  # everything: types, Blood tests, native checks
 ./build.sh                 # makes and signs build/Notch.app
+./release.sh               # tests, builds, packs build/Notch-<version>.dmg; publishes nothing
 open build/Notch.app       # a second copy exits at once, so quit the first
 blood check                # types only
 blood test -k "countdowns" # tests whose name contains this
@@ -70,7 +71,9 @@ native/                  Objective-C, one file per feature
   connect.m              adds Notch to Claude Code's settings and takes it out; opening at login
   session.m              ends a session, finds a terminal, copies text
   tests/native_tests.m   checks for calendar.m, shelf.m, usage.m and connect.m
-resources/               Info.plist and the fonts
+resources/               Info.plist, the icon and the fonts
+docs/                    README pictures, all of made-up data
+.github/                 issue forms, and the tests that run on each push
 ```
 
 Tests sit beside the code, in the same file or in `*_tests.blood`. A function is called by its short name inside its namespace and by its full name elsewhere, such as `notch.board.clip`. There are no imports.
@@ -168,6 +171,10 @@ echo '{"hook_event_name":"UserPromptSubmit","session_id":"a","cwd":"/tmp/demo","
 ```
 
 It draws over the notch you already have. Quit it by its process id. The automated tests cover the rules but not the screens, dragging, Spotify or a real calendar, so try those by hand after changing them.
+
+## Releasing
+
+Raise both versions in `resources/Info.plist` and the one in `package.blood`, run `./release.sh`, open the disk image and try the app from it, then attach the `.dmg` and `.sha256` to a GitHub release tagged `v<version>`. The app is not notarised, so macOS stops it on first opening. The README tells people what to do.
 
 ## Style
 
