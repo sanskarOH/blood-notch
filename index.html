@@ -15,6 +15,9 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:creator" content="@sanskaroh">
 <meta name="theme-color" content="#a08cff">
+<!-- Dark-mode tools repaint the wallpaper and leave dark text on it. -->
+<meta name="darkreader-lock">
+<meta name="color-scheme" content="only light">
 <link rel="icon" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="preload" href="fonts/wide-600.woff2" as="font" type="font/woff2" crossorigin>
@@ -34,6 +37,7 @@
 @property --hue { syntax: "<color>"; inherits: true; initial-value: #a08cff }
 
 :root {
+  color-scheme: only light;
   --hue: rgb(160 140 255);
   --ink: color-mix(in oklab, var(--hue) 16%, #000);
   --amber: #ffb656; --teal: #4fe3b8; --coral: #ff8080; --paper: #f6f4f1;
