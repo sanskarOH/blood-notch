@@ -14,7 +14,7 @@
 <meta property="og:image:alt" content="Blood Notch showing a permission request with Deny and Allow buttons">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:creator" content="@sanskaroh">
-<meta name="theme-color" content="#a08cff">
+<meta name="theme-color" content="#ffe28a">
 <!-- Dark-mode tools repaint the wallpaper and leave dark text on it. -->
 <meta name="darkreader-lock">
 <meta name="color-scheme" content="only light">
@@ -34,17 +34,19 @@
 @font-face { font-family: Code; font-weight: 400; src: url(fonts/code-400.woff2); font-display: swap }
 @font-face { font-family: Code; font-weight: 600; src: url(fonts/code-600.woff2); font-display: swap }
 
-@property --hue { syntax: "<color>"; inherits: true; initial-value: #a08cff }
+@property --hue { syntax: "<color>"; inherits: true; initial-value: #ffe28a }
+@property --shape { syntax: "<color>"; inherits: true; initial-value: #ffb3cf }
 
 :root {
   color-scheme: only light;
-  --hue: rgb(160 140 255);
-  --ink: color-mix(in oklab, var(--hue) 16%, #000);
-  --amber: #ffb656; --teal: #4fe3b8; --coral: #ff8080; --paper: #f6f4f1;
+  /* Solid pastels only. Each section sets its own pair, in the script below. */
+  --hue: #ffe28a; --shape: #ffb3cf;
+  --ink: #1c1714;
+  --amber: #ffcf7d; --teal: #a5e8c4; --coral: #ff9f9f; --paper: #f6f4f1;
   --face: Wide; --fit: 1; --panel-face: Classic;
   --gap: clamp(20px, 4vw, 64px);
   --spring: linear(0, .06 5%, .22 11%, .55 22%, .8 32%, .95 42%, 1.015 52%, 1.03 60%, 1.02 72%, 1.005 86%, 1);
-  transition: --hue .6s;
+  transition: --hue .45s, --shape .45s;
 }
 * { box-sizing: border-box; margin: 0 }
 html { scroll-behavior: smooth; background: var(--hue) }
@@ -52,27 +54,21 @@ body { font: 400 1.125rem/1.55 Classic, system-ui, sans-serif; color: var(--ink)
 a { color: inherit; text-underline-offset: .18em; text-decoration-thickness: 1.5px }
 button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer }
 :focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; border-radius: 8px }
-h1, h2 { font: 400 calc(clamp(2.1rem, 5.6vw, 5.4rem) * var(--fit))/1.04 var(--face), system-ui, sans-serif; letter-spacing: -.035em; text-wrap: balance }
-h2 { font-size: calc(clamp(2rem, 5.6vw, 5.4rem) * var(--fit)) }
+h1, h2 { font: 400 calc(clamp(2.1rem, 6.7vw, 7rem) * var(--fit))/1.04 var(--face), system-ui, sans-serif; letter-spacing: -.035em; text-wrap: balance }
+h2 { font-size: calc(clamp(2rem, 6.1vw, 6.4rem) * var(--fit)) }
 .plainly h2 { font-size: calc(clamp(1.9rem, 4.2vw, 4rem) * var(--fit)) }
 p { text-wrap: pretty; max-width: 62ch }
 
-/* ---- The wallpaper: the notch's own outline, rippling outwards. It is sized with the notch. */
+/* ---- The wallpaper: one flat shape, the notch's own outline, sized with the notch. */
 #ripples {
   position: fixed; z-index: -1; top: 0; left: 50%; translate: -50%; width: var(--nw, 300px); height: var(--nh, 38px);
-  border-radius: 0 0 30px 30px; pointer-events: none;
-  --r: calc(min(100vw, 1500px) / 14);
-  box-shadow:
-    0 0 0 calc(var(--r) * .7) color-mix(in oklab, var(--hue) 42%, #fff),
-    0 0 0 calc(var(--r) * 1.6) color-mix(in oklab, var(--hue) 54%, #fff),
-    0 0 0 calc(var(--r) * 2.8) color-mix(in oklab, var(--hue) 66%, #fff),
-    0 0 0 calc(var(--r) * 4.3) color-mix(in oklab, var(--hue) 78%, #fff),
-    0 0 0 calc(var(--r) * 6.1) color-mix(in oklab, var(--hue) 89%, #fff);
-  transition: width .75s var(--spring), height .75s var(--spring);
+  border-radius: 0 0 30px 30px; pointer-events: none; box-shadow: 0 0 0 0 var(--shape);
+  transition: width .75s var(--spring), height .75s var(--spring), box-shadow .45s var(--spring);
 }
+body:has(#notch.open) #ripples { box-shadow: 0 0 0 clamp(26px, 8vw, 124px) var(--shape) }
 
 /* ---- Menu bar */
-.bar { position: fixed; z-index: 5; inset: 0 0 auto; height: 38px; padding: 0 14px; display: flex; align-items: center; gap: 16px; font-size: .9rem; background: color-mix(in oklab, var(--hue) 45%, #fff) }
+.bar { position: fixed; z-index: 5; inset: 0 0 auto; height: 38px; padding: 0 14px; display: flex; align-items: center; gap: 16px; font-size: .9rem; background: #fff }
 .bar a { text-decoration: none }
 .bar a:hover { text-decoration: underline }
 .bar b { font-weight: 600 }
@@ -88,7 +84,7 @@ p { text-wrap: pretty; max-width: 62ch }
 #notch::before { right: calc(100% - .5px) }
 #notch::after { left: calc(100% - .5px); scale: -1 1 }
 #notch :focus-visible { outline-color: var(--hue) }
-.body { position: absolute; inset: 0; overflow: hidden; border-radius: 0 0 14px 14px; background: linear-gradient(#000 38%, color-mix(in oklab, var(--hue) 17%, #000)); transition: border-radius .3s }
+.body { position: absolute; inset: 0; overflow: hidden; border-radius: 0 0 14px 14px; background: #000; transition: border-radius .3s }
 #notch.open .body { border-radius: 0 0 32px 32px }
 .panel { position: absolute; top: 0; left: 50%; translate: -50%; width: min(660px, 100vw - 28px); padding: 14px 24px 24px; opacity: 0; visibility: hidden; transition: opacity .12s, visibility 0s .12s }
 .panel.on { opacity: 1; visibility: visible; transition: opacity .22s .1s }
@@ -164,7 +160,7 @@ section { padding: 0 var(--gap) }
 .btn { background: var(--ink); color: #fff; font-weight: 600; font-size: 1.1rem; border-radius: 16px; padding: 14px 26px; text-decoration: none; transition: transform .2s var(--spring) }
 .btn:active { transform: scale(.96) }
 .btn:hover { background: #000 }
-.btn.plain { background: #ffffff70; color: var(--ink) } .btn.plain:hover { background: #ffffffa8 }
+.btn.plain { background: #fff; color: var(--ink) } .btn.plain:hover { background: #fff; text-decoration: underline }
 .scene > div .fine, .fine { font-size: 1rem }
 
 .film { padding-block: 70px; min-height: 100svh; display: grid; align-items: center }
@@ -173,23 +169,23 @@ section { padding: 0 var(--gap) }
 .film figcaption { margin-top: 14px; font-size: 1rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 30px }
 
 .chips { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px }
-.chips button { background: #ffffff80; border-radius: 13px; padding: 11px 17px; font-weight: 600; cursor: grab }
-.chips button:hover { background: #fff }
+.chips button { background: #fff; border-radius: 13px; padding: 11px 17px; font-weight: 600; cursor: grab }
+.chips button:hover { background: var(--ink); color: #fff }
 fieldset { border: 0; padding: 0; margin-top: 20px } legend { padding: 0; font-weight: 600; margin-bottom: 9px }
 .pick { display: flex; flex-wrap: wrap; gap: 9px }
 .pick label { cursor: pointer; position: relative }
 .pick input { position: absolute; opacity: 0; inset: 0; cursor: pointer }
-.pick span { display: block; padding: 8px 15px; border-radius: 12px; background: #ffffff70 }
+.pick span { display: block; padding: 8px 15px; border-radius: 12px; background: #fff }
 .pick input:checked + span { background: var(--ink); color: #fff }
-.pick .dot span { width: 40px; height: 40px; padding: 0; border-radius: 50%; background: var(--c); border: 3px solid #fff }
-.pick .dot input:checked + span { background: var(--c); border-color: var(--ink) }
+.pick .dot span { width: 40px; height: 40px; padding: 0; border-radius: 50%; background: linear-gradient(90deg, var(--c) 50%, var(--d) 50%); border: 3px solid #fff }
+.pick .dot input:checked + span { background: linear-gradient(90deg, var(--c) 50%, var(--d) 50%); border-color: var(--ink) }
 .pick input:focus-visible + span { outline: 3px solid var(--ink); outline-offset: 3px }
 
 .plainly { padding-block: clamp(90px, 14vh, 150px); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px clamp(28px, 6vw, 110px); align-items: start }
 .plainly ul { list-style: none; padding: 0; display: grid; gap: 20px; font-size: 1.2rem }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums }
 caption { text-align: left; margin-bottom: 10px; font-weight: 600 }
-th, td { text-align: right; padding: 10px 0 10px 16px; border-top: 1.5px solid color-mix(in srgb, var(--ink) 28%, transparent); font-weight: 400 }
+th, td { text-align: right; padding: 10px 0 10px 16px; border-top: 1.5px solid var(--ink); font-weight: 400 }
 th:first-child { text-align: left; padding-left: 0 } thead th { border: 0; font-weight: 600 }
 .plainly ol { padding: 0; list-style: none; counter-reset: s; display: grid; gap: 24px; font-size: 1.2rem }
 .plainly li h3 { font-size: 1.25rem; font-weight: 600 }
@@ -309,7 +305,7 @@ footer :focus-visible { outline-color: var(--hue) }
 </aside>
 
 <main id="top">
-  <section class="scene" data-notch="request">
+  <section class="scene" data-notch="request" data-tone="butter">
     <h1>Your Mac’s notch has a job now.</h1>
     <div>
       <p>Blood Notch shows what your Claude Code sessions are doing, and brings their requests to you. Allow or deny them right there, without hunting for the Terminal tab.</p>
@@ -318,29 +314,29 @@ footer :focus-visible { outline-color: var(--hue) }
     </div>
   </section>
 
-  <section class="film" id="video" data-notch="closed">
+  <section class="film" id="video" data-notch="closed" data-tone="lilac">
     <figure>
       <video id="film" src="notch.mp4" poster="poster.jpg" controls playsinline preload="none" aria-label="Blood Notch in 32 seconds, with music and on-screen captions"></video>
       <figcaption><span>32 seconds, best with the sound on.</span><span>Music: VØJ, ATSMXN, <a href="https://ncs.io/bladefury">Blade Fury</a>, provided by NoCopyrightSounds</span></figcaption>
     </figure>
   </section>
 
-  <section class="scene" id="features" data-notch="agents">
+  <section class="scene" id="features" data-notch="agents" data-tone="sky">
     <h2>Every agent and every token, up top.</h2>
     <div><p>See what each session was asked, how long it has been at it and how many tokens it has used. In the app, clicking one opens its Terminal tab.</p></div>
   </section>
 
-  <section class="scene" data-notch="today">
+  <section class="scene" data-notch="today" data-tone="mint">
     <h2>It taps you before the meeting starts.</h2>
     <div><p>The notch opens two minutes ahead with a Join button for Google Meet, Zoom or Teams. There’s a focus timer too. Start one: it really counts down.</p></div>
   </section>
 
-  <section class="scene" data-notch="music">
+  <section class="scene" data-notch="music" data-tone="pink">
     <h2>Spotify without switching windows.</h2>
     <div><p>See what’s playing, pause it or skip it. Here the buttons control the video’s soundtrack, so go on, press play.</p></div>
   </section>
 
-  <section class="scene" data-notch="shelf">
+  <section class="scene" data-notch="shelf" data-tone="peach">
     <h2>Drop it here. Drag it out anywhere.</h2>
     <div>
       <p>Park files, links and text on the shelf, then drag them into a chat, a web page or an editor. Try it with one of these, or any file from your desktop. Nothing gets uploaded.</p>
@@ -348,16 +344,16 @@ footer :focus-visible { outline-color: var(--hue) }
     </div>
   </section>
 
-  <section class="scene" data-notch="agents">
+  <section class="scene" data-notch="agents" data-tone="lilac">
     <h2>Make it yours. This page too.</h2>
     <form id="looks">
-      <p>Pick from the app’s fonts and colours, and everything here changes with you.</p>
+      <p>The app has eight fonts and eight colours. Pick a font and a colour here, and the whole page changes with you.</p>
       <fieldset><legend>Font</legend><div class="pick" id="fonts"></div></fieldset>
       <fieldset><legend>Colour</legend><div class="pick" id="hues"></div></fieldset>
     </form>
   </section>
 
-  <section class="plainly" data-notch="closed">
+  <section class="plainly" data-notch="closed" data-tone="mint">
     <h2>Nothing is approved without your click.</h2>
     <ul>
       <li>Allow ignores clicks for the first 0.6 seconds, so a stray click can’t approve anything.</li>
@@ -367,7 +363,7 @@ footer :focus-visible { outline-color: var(--hue) }
     </ul>
   </section>
 
-  <section class="plainly" data-notch="closed" style="padding-top:0">
+  <section class="plainly" data-notch="closed" data-tone="sky" style="padding-top:0">
     <h2>It barely uses your Mac.</h2>
     <div>
       <table>
@@ -384,7 +380,7 @@ footer :focus-visible { outline-color: var(--hue) }
     </div>
   </section>
 
-  <section class="plainly" id="install" data-notch="closed" style="padding-top:60px">
+  <section class="plainly" id="install" data-notch="closed" data-tone="butter" style="padding-top:60px">
     <div>
       <h2>Set up in three steps.</h2>
       <div class="go"><a class="btn" data-download href="https://github.com/sanskarOH/blood-notch/releases/download/v0.1.2/Notch-0.1.2.dmg">Download for Mac</a></div>
@@ -488,11 +484,24 @@ $$('[data-download]').forEach(a => a.addEventListener('click', e => {
 }));
 
 // ---- The notch follows the page
+// [page, the shape behind the notch]
+const TONES = {
+  butter: ['#ffe28a', '#ffb3cf'], lilac: ['#d9ccff', '#ffe28a'], sky: ['#a9d8ff', '#fff0b8'], mint: ['#b2e8c6', '#ffc79c'],
+  pink: ['#ffbdd5', '#a9d8ff'], peach: ['#ffc79c', '#b2e8c6'], silver: ['#e2e4e8', '#ffbdd5'],
+};
+let picked = '';
+function paint() {
+  const [page, shape] = TONES[picked || scene.dataset.tone];
+  root.style.setProperty('--hue', page); root.style.setProperty('--shape', shape);
+  $('[name=theme-color]').content = page;
+}
+
 const sections = $$('[data-notch]');
 let queued = false;
 function follow() {
   queued = false;
   scene = sections.findLast(s => s.getBoundingClientRect().top < innerHeight * .55) || sections[0];
+  paint();
   if (Date.now() < holdUntil || byHand && Math.abs(scrollY - handY) < 60) return;
   home();
 }
@@ -568,11 +577,10 @@ addEventListener('drop', e => {
 
 // ---- Looks. `fit` evens out how large each font runs.
 const FONTS = { Classic: 1.12, Bubble: 1.1, Quirky: 1.12, Wide: 1, Pixel: 1.08, Hand: 1.4, Code: .95, Space: 1 };
-const HUES = { Violet: '160 140 255', Ocean: '90 175 255', Mint: '80 235 195', Lime: '180 235 80', Sunset: '255 145 75', Rose: '255 115 170', Silver: '215 218 225' };
 $('#fonts').innerHTML = Object.keys(FONTS).map(f => `<label><input type="radio" name="font" value="${f}" ${f === 'Wide' ? 'checked' : ''}><span style="font-family:${f}">${f === 'Hand' ? 'Handwritten' : f}</span></label>`).join('');
-$('#hues').innerHTML = Object.entries(HUES).map(([n, c]) => `<label class="dot"><input type="radio" name="hue" value="${c}" aria-label="${n}" ${n === 'Violet' ? 'checked' : ''}><span style="--c:rgb(${c})" title="${n}"></span></label>`).join('');
+$('#hues').innerHTML = Object.entries({ mixed: ['#ffe28a', '#a9d8ff'], ...TONES }).map(([n, [c, d]]) => `<label class="dot"><input type="radio" name="hue" value="${n === 'mixed' ? '' : n}" aria-label="${n}" ${n === 'mixed' ? 'checked' : ''}><span style="--c:${c};--d:${d}" title="${n}"></span></label>`).join('');
 $('#looks').onchange = e => {
-  if (e.target.name === 'hue') return root.style.setProperty('--hue', `rgb(${e.target.value})`);
+  if (e.target.name === 'hue') { picked = e.target.value; return paint(); }
   root.style.setProperty('--face', e.target.value); root.style.setProperty('--panel-face', e.target.value); root.style.setProperty('--fit', FONTS[e.target.value]);
 };
 
