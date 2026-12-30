@@ -1,12 +1,25 @@
-/// Files kept at hand. The shelf holds paths, never copies, so nothing on disk is moved or deleted.
+/// Things kept at hand: files, web addresses and text. Files are kept as paths, so none is moved or
+/// deleted. An entry is a path, an address, or "text:" and the text on one line.
 namespace notch.shelf
 
 const MOST: u64 = 40
 
-/// Adds dropped paths, newest first and each once. Folders end in a slash.
+pub fn is_entry(e: str) -> bool { e.starts_with("/") || is_link(e) || is_text(e) }
+
+pub fn is_link(e: str) -> bool { e.starts_with("https://") || e.starts_with("http://") }
+
+pub fn is_text(e: str) -> bool { e.starts_with("text:") }
+
+/// The text of an entry as it was dropped; any other entry as it is.
+pub fn plain(e: str) -> str {
+    if !is_text(e) { return e.clone() }
+    (e.strip_prefix("text:") ?? "").replace("%0A", "\n").replace("%25", "%")
+}
+
+/// Adds dropped entries, newest first and each once. Folders end in a slash.
 pub fn add(mut files: Vec<str>, dropped: str) {
     for path in dropped.lines() {
-        if !path.starts_with("/") { continue }
+        if !is_entry(path) { continue }
         let rest: Vec<str> = [f.clone() for f in files if f != path]
         files = [path.clone()]
         for f in rest { if files.len() < MOST { files.push(f.clone()) } }
@@ -14,6 +27,8 @@ pub fn add(mut files: Vec<str>, dropped: str) {
 }
 
 pub fn name_of(path: str) -> str {
+    if is_text(path) { return plain(path).replace("\n", " ").trim().clone() }
+    if is_link(path) { return path.replace("https://", "").replace("http://", "").replace("www.", "") }
     let parts = path.split("/")
     let i = parts.len()
     while i > 0 {
@@ -25,6 +40,8 @@ pub fn name_of(path: str) -> str {
 
 /// The symbol for a kind of file.
 pub fn symbol_of(path: str) -> str {
+    if is_text(path) { return "text.quote" }
+    if is_link(path) { return "link" }
     if path.ends_with("/") { return "folder.fill" }
     let parts = name_of(path).split(".")
     let kind = parts[parts.len() - 1].lower()
@@ -57,4 +74,13 @@ test "files are kept once, newest first" {
 test "names and symbols" {
     assert name_of("/a/b c.PNG") == "b c.PNG" && name_of("/a/dir/") == "dir"
     assert symbol_of("/a/b c.PNG") == "photo.fill" && symbol_of("/a/dir/") == "folder.fill" && symbol_of("/a/none") == "doc.fill"
+}
+
+test "links and text" {
+    let f: Vec<str> = []
+    add(mut f, "https://www.example.com/a/\ntext:100%25 sure%0A%250A\nftp://x")
+    assert f == ["text:100%25 sure%0A%250A", "https://www.example.com/a/"]
+    assert plain(f[0]) == "100% sure\n%0A" && plain(f[1]) == f[1]
+    assert name_of(f[0]) == "100% sure %0A" && name_of(f[1]) == "example.com/a/"
+    assert symbol_of(f[0]) == "text.quote" && symbol_of(f[1]) == "link"
 }
