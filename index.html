@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blood Notch: your Mac's notch, for Claude Code</title>
+<meta name="description" content="See your Claude Code sessions in your Mac's notch, and allow or deny their requests without going back to Terminal. Free and open source.">
+<link rel="canonical" href="https://sanskaroh.github.io/blood-notch/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://sanskaroh.github.io/blood-notch/">
+<meta property="og:title" content="Blood Notch">
+<meta property="og:description" content="Your Mac's notch has a job now. Allow or deny Claude Code requests without going back to Terminal.">
+<meta property="og:image" content="https://sanskaroh.github.io/blood-notch/share.png">
+<meta property="og:image:alt" content="Blood Notch showing a permission request with Deny and Allow buttons">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:creator" content="@sanskaroh">
+<meta name="theme-color" content="#a08cff">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="preload" href="fonts/wide-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/classic-400.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face { font-family: Classic; font-weight: 400; src: url(fonts/classic-400.woff2); font-display: swap }
+@font-face { font-family: Classic; font-weight: 600; src: url(fonts/classic-600.woff2); font-display: swap }
+@font-face { font-family: Wide; src: url(fonts/wide-600.woff2); font-display: swap }
+@font-face { font-family: Bubble; src: url(fonts/bubble-600.woff2); font-display: swap }
+@font-face { font-family: Quirky; src: url(fonts/quirky-600.woff2); font-display: swap }
+@font-face { font-family: Pixel; src: url(fonts/pixel-600.woff2); font-display: swap }
+@font-face { font-family: Hand; src: url(fonts/hand-600.woff2); font-display: swap }
+@font-face { font-family: Space; src: url(fonts/space-600.woff2); font-display: swap }
+@font-face { font-family: Code; font-weight: 400; src: url(fonts/code-400.woff2); font-display: swap }
+@font-face { font-family: Code; font-weight: 600; src: url(fonts/code-600.woff2); font-display: swap }
+
+@property --hue { syntax: "<color>"; inherits: true; initial-value: #a08cff }
+
+:root {
+  --hue: rgb(160 140 255);
+  --ink: color-mix(in oklab, var(--hue) 16%, #000);
+  --amber: #ffb656; --teal: #4fe3b8; --coral: #ff8080; --paper: #f6f4f1;
+  --face: Wide; --fit: 1; --panel-face: Classic;
+  --gap: clamp(20px, 4vw, 64px);
+  --spring: linear(0, .06 5%, .22 11%, .55 22%, .8 32%, .95 42%, 1.015 52%, 1.03 60%, 1.02 72%, 1.005 86%, 1);
+  transition: --hue .6s;
+}
+* { box-sizing: border-box; margin: 0 }
+html { scroll-behavior: smooth; background: var(--hue) }
+body { font: 400 1.125rem/1.55 Classic, system-ui, sans-serif; color: var(--ink); overflow-x: clip }
+a { color: inherit; text-underline-offset: .18em; text-decoration-thickness: 1.5px }
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; border-radius: 8px }
+h1, h2 { font: 400 calc(clamp(2.1rem, 5.6vw, 5.4rem) * var(--fit))/1.04 var(--face), system-ui, sans-serif; letter-spacing: -.035em; text-wrap: balance }
+h2 { font-size: calc(clamp(2rem, 5.6vw, 5.4rem) * var(--fit)) }
+.plainly h2 { font-size: calc(clamp(1.9rem, 4.2vw, 4rem) * var(--fit)) }
+p { text-wrap: pretty; max-width: 62ch }
+
+/* ---- The wallpaper: the notch's own outline, rippling outwards. It is sized with the notch. */
+#ripples {
+  position: fixed; z-index: -1; top: 0; left: 50%; translate: -50%; width: var(--nw, 300px); height: var(--nh, 38px);
+  border-radius: 0 0 30px 30px; pointer-events: none;
+  --r: calc(min(100vw, 1500px) / 14);
+  box-shadow:
+    0 0 0 calc(var(--r) * .7) color-mix(in oklab, var(--hue) 42%, #fff),
+    0 0 0 calc(var(--r) * 1.6) color-mix(in oklab, var(--hue) 54%, #fff),
+    0 0 0 calc(var(--r) * 2.8) color-mix(in oklab, var(--hue) 66%, #fff),
+    0 0 0 calc(var(--r) * 4.3) color-mix(in oklab, var(--hue) 78%, #fff),
+    0 0 0 calc(var(--r) * 6.1) color-mix(in oklab, var(--hue) 89%, #fff);
+  transition: width .75s var(--spring), height .75s var(--spring);
+}
+
+/* ---- Menu bar */
+.bar { position: fixed; z-index: 5; inset: 0 0 auto; height: 38px; padding: 0 18px; display: flex; align-items: center; gap: 22px; font-size: .94rem; background: color-mix(in oklab, var(--hue) 45%, #fff) }
+.bar a { text-decoration: none }
+.bar a:hover { text-decoration: underline }
+.bar b { font-weight: 600 }
+.bar .right { margin-left: auto }
+
+/* ---- The notch */
+#notch {
+  position: fixed; z-index: 10; top: 0; left: 50%; translate: -50%; width: var(--nw, 300px); height: var(--nh, 38px);
+  color: var(--paper); font-family: var(--panel-face), Classic, system-ui, sans-serif; font-size: 1rem; line-height: 1.35;
+  transition: width .42s var(--spring), height .42s var(--spring);
+}
+#notch::before, #notch::after { content: ""; position: absolute; top: 0; width: 13px; height: 13px; background: radial-gradient(circle at 0 100%, #0000 12.5px, #000 13px) }
+#notch::before { right: calc(100% - .5px) }
+#notch::after { left: calc(100% - .5px); scale: -1 1 }
+#notch :focus-visible { outline-color: var(--hue) }
+.body { position: absolute; inset: 0; overflow: hidden; border-radius: 0 0 14px 14px; background: linear-gradient(#000 38%, color-mix(in oklab, var(--hue) 17%, #000)); transition: border-radius .3s }
+#notch.open .body { border-radius: 0 0 32px 32px }
+.panel { position: absolute; top: 0; left: 50%; translate: -50%; width: min(660px, 100vw - 28px); padding: 14px 24px 24px; opacity: 0; visibility: hidden; transition: opacity .12s, visibility 0s .12s }
+.panel.on { opacity: 1; visibility: visible; transition: opacity .22s .1s }
+.panel.small { width: min(440px, 100vw - 28px); padding: 46px 22px 24px; text-align: center; font-size: 1.1rem }
+#strip { width: 300px; height: 38px; padding: 0 16px; display: flex; align-items: center; gap: 9px; font-size: .82rem; color: var(--hue); font-weight: 600; cursor: pointer }
+#strip output { margin-left: auto; font-variant-numeric: tabular-nums }
+
+.tabs { display: flex; gap: 6px; margin: 0 -8px 12px; align-items: center }
+.tabs button { width: 40px; height: 36px; display: grid; place-items: center; color: #8b8a90; border-radius: 9px }
+.tabs button:hover { color: var(--paper) }
+.tabs button[aria-current] { color: var(--hue) }
+svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+svg .f { fill: currentColor; stroke: none }
+.spin { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2.5px solid color-mix(in oklab, var(--hue) 35%, #000); border-top-color: var(--hue); border-right-color: var(--hue); animation: spin 1s linear infinite }
+.wait { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--amber) }
+.tick { flex: none; width: 17px; height: 17px; stroke: var(--teal); stroke-width: 3 }
+@keyframes spin { to { rotate: 1turn } }
+
+.asks { font-size: 1.1rem; padding: 0 4px; margin: 14px 0 10px; color: #c9c7cf }
+.asks b, .row b { color: var(--paper); font-weight: 600 }
+.code { font: 400 .92rem/1.75 Code, ui-monospace, monospace; background: #000; border: 1px solid #ffffff14; border-radius: 14px; padding: 12px 18px; overflow-wrap: anywhere; color: var(--paper) }
+.code del, .code ins { display: block; text-decoration: none }
+.code del { color: var(--coral) } .code ins { color: var(--teal) }
+.answers { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px }
+.answers > * { display: grid; place-items: center; min-height: 52px; border-radius: 15px; font-weight: 600; background: #48464f; text-decoration: none; position: relative; overflow: hidden }
+.answers > :hover { filter: brightness(1.12) }
+.allow { color: #04251b }
+.allow::before { content: ""; position: absolute; inset: 0; background: var(--teal) }
+.on .allow::before { animation: fill .6s linear }
+.allow span { position: relative }
+@keyframes fill { from { transform: translateX(-100%) } }
+
+.row { display: grid; grid-template-columns: 26px 1fr auto; gap: 0 10px; align-items: center; padding: 8px 4px; color: #b9b6c2; font-size: .95rem }
+.row b { display: block; font-size: 1.05rem }
+.row div:last-child { text-align: right; font-variant-numeric: tabular-nums }
+.row i { font-style: normal; color: var(--hue); display: block }
+
+.song { display: grid; grid-template-columns: 170px 1fr; gap: 24px; align-items: center }
+.song img { width: 100%; height: auto; aspect-ratio: 1; border-radius: 18px; display: block }
+.song strong { font-size: 1.5rem; font-weight: 600; display: block; line-height: 1.2 }
+.song .by { color: #b9b6c2 }
+.track { height: 5px; border-radius: 9px; background: #57555f; margin: 18px 0 6px; overflow: hidden }
+.track div { height: 100%; width: 0; background: var(--paper) }
+.times { display: flex; justify-content: space-between; font-size: .85rem; color: #b9b6c2; font-variant-numeric: tabular-nums }
+.keys { display: flex; justify-content: center; gap: 14px }
+.keys button { width: 48px; height: 44px; display: grid; place-items: center; border-radius: 12px }
+.keys button:hover { background: #ffffff1c }
+.keys svg { width: 28px; height: 28px }
+
+.day { display: grid; grid-template-columns: 1fr auto; gap: 10px 28px }
+.meet { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0 }
+.meet strong { font-size: 1.15rem; font-weight: 600; display: block } .meet span { color: var(--hue) } .meet .later { color: #b9b6c2 }
+.pill { background: var(--hue); color: #0d0820; font-weight: 600; border-radius: 12px; padding: 9px 20px }
+.pill:hover { filter: brightness(1.1) }
+.focus { text-align: left } .focus > output { font-size: 2.3rem; font-weight: 600; font-variant-numeric: tabular-nums; display: block; line-height: 1.25; color: #dcdae2 }
+.focus div { display: flex; gap: 8px; margin-top: 8px } .focus button { background: #48464f; border-radius: 11px; padding: 8px 14px; font-weight: 600; font-size: .92rem }
+.focus button:hover { background: #5b5864 }
+
+#items { list-style: none; padding: 6px 0 18px; display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; min-height: 128px; text-align: center; font-size: .9rem }
+#items svg { width: 48px; height: 48px; stroke-width: 1.6; color: var(--hue); display: block; margin: 8px auto 8px }
+#items span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#items li:last-child.new { animation: land .4s var(--spring) }
+@keyframes land { from { transform: translateY(-26px) scale(.7) } }
+#notch.drop .body { box-shadow: inset 0 0 0 3px var(--hue) }
+
+/* ---- Sections: words sit low, so the open notch has the top of the screen to itself. */
+section { padding: 0 var(--gap) }
+.scene { min-height: 100svh; padding-top: 350px; padding-bottom: clamp(36px, 7vh, 84px); display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(280px, 1fr); gap: 24px clamp(28px, 5vw, 90px); align-items: end }
+.film ~ .scene { min-height: min(100svh, 760px) }
+.scene > div p { font-size: 1.2rem }
+.go { display: flex; flex-wrap: wrap; gap: 12px; margin: 24px 0 14px }
+.btn { background: var(--ink); color: #fff; font-weight: 600; font-size: 1.1rem; border-radius: 16px; padding: 14px 26px; text-decoration: none; transition: transform .2s var(--spring) }
+.btn:active { transform: scale(.96) }
+.btn:hover { background: #000 }
+.btn.plain { background: #ffffff70; color: var(--ink) } .btn.plain:hover { background: #ffffffa8 }
+.scene > div .fine, .fine { font-size: 1rem }
+
+.film { padding-block: 70px; min-height: 100svh; display: grid; align-items: center }
+.film figure { width: 100%; max-width: min(1280px, 128svh); margin: auto }
+.film video { width: 100%; aspect-ratio: 16/9; display: block; background: #000; border-radius: clamp(14px, 2vw, 28px) }
+.film figcaption { margin-top: 14px; font-size: 1rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 30px }
+
+.chips { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px }
+.chips button { background: #ffffff80; border-radius: 13px; padding: 11px 17px; font-weight: 600; cursor: grab }
+.chips button:hover { background: #fff }
+fieldset { border: 0; padding: 0; margin-top: 20px } legend { padding: 0; font-weight: 600; margin-bottom: 9px }
+.pick { display: flex; flex-wrap: wrap; gap: 9px }
+.pick label { cursor: pointer; position: relative }
+.pick input { position: absolute; opacity: 0; inset: 0; cursor: pointer }
+.pick span { display: block; padding: 8px 15px; border-radius: 12px; background: #ffffff70 }
+.pick input:checked + span { background: var(--ink); color: #fff }
+.pick .dot span { width: 40px; height: 40px; padding: 0; border-radius: 50%; background: var(--c); border: 3px solid #fff }
+.pick .dot input:checked + span { background: var(--c); border-color: var(--ink) }
+.pick input:focus-visible + span { outline: 3px solid var(--ink); outline-offset: 3px }
+
+.plainly { padding-block: clamp(90px, 14vh, 150px); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px clamp(28px, 6vw, 110px); align-items: start }
+.plainly ul { list-style: none; padding: 0; display: grid; gap: 20px; font-size: 1.2rem }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums }
+caption { text-align: left; margin-bottom: 10px; font-weight: 600 }
+th, td { text-align: right; padding: 10px 0 10px 16px; border-top: 1.5px solid color-mix(in srgb, var(--ink) 28%, transparent); font-weight: 400 }
+th:first-child { text-align: left; padding-left: 0 } thead th { border: 0; font-weight: 600 }
+.plainly ol { padding: 0; list-style: none; counter-reset: s; display: grid; gap: 24px; font-size: 1.2rem }
+.plainly li h3 { font-size: 1.25rem; font-weight: 600 }
+ol li { counter-increment: s; display: grid; grid-template-columns: 52px 1fr }
+ol li::before { content: counter(s); font: 2rem/1.1 var(--face), sans-serif }
+pre { font: 400 1rem/1.7 Code, ui-monospace, monospace; background: #000; color: var(--paper); border-radius: 16px; padding: 16px 20px; margin: 12px 0; overflow-x: auto }
+
+footer { background: #000; color: #cfccd8; padding: 70px var(--gap) 50px; display: grid; grid-template-columns: 1fr auto; gap: 34px; align-items: end }
+footer :focus-visible { outline-color: var(--hue) }
+.me { display: flex; gap: 22px; align-items: center } .me img { border-radius: 24px; width: 96px; height: 96px }
+.me strong { color: #fff; font: 1.5rem/1.3 var(--face), sans-serif; display: block }
+.me a, .legal a { color: var(--hue) } .me nav { display: flex; gap: 20px; margin-top: 4px }
+.legal { grid-column: 1/-1; font-size: .94rem; max-width: 80ch; color: #a5a2ae }
+
+@media (max-width: 1000px) { .bar .opt { display: none } }
+@media (max-width: 820px) {
+  .scene { grid-template-columns: minmax(0, 1fr); padding-top: 340px; align-content: end }
+  .plainly, footer { grid-template-columns: minmax(0, 1fr) }
+}
+@media (max-width: 560px) {
+  body { font-size: 1.06rem }
+  #strip { width: 190px }
+  .bar { padding: 0 12px; font-size: .88rem }
+  .panel { padding-inline: 16px }
+  .code { font-size: .8rem; padding: 10px 12px }
+  .row span { display: block; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .song { grid-template-columns: 96px 1fr; gap: 16px } .song strong { font-size: 1.2rem }
+  .day { grid-template-columns: 1fr } .focus { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 16px } .focus > span { display: none } .focus > output { font-size: 1.7rem } .focus div { margin: 0 }
+  #items { font-size: .74rem } #items svg { width: 36px; height: 36px }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto }
+  *, *::before, *::after { animation: none !important; transition: none !important }
+}
+</style>
+</head>
+<body>
+
+<div id="ripples" aria-hidden="true"></div>
+
+<header class="bar">
+  <a href="#top"><b>Blood Notch</b></a>
+  <a class="opt" href="#video">Video</a>
+  <a class="opt" href="#features">Features</a>
+  <a class="opt" href="#install">Install</a>
+  <a class="right" href="https://github.com/sanskarOH/blood-notch">GitHub</a>
+  <a class="opt" href="https://x.com/sanskaroh">X</a>
+  <time class="opt" id="clock"></time>
+</header>
+
+<aside id="notch" aria-label="A working demo of Blood Notch">
+  <div class="body">
+    <button class="panel on" id="strip" data-panel="closed" aria-label="Open the notch">
+      <i class="spin"></i><i class="spin" id="second"></i><svg class="tick" viewBox="0 0 24 24"><path d="M4 13l5 5L20 6"/></svg>
+      <output id="status" aria-live="off"></output>
+    </button>
+
+    <div class="panel" data-panel="request">
+      <div style="display:flex;gap:8px;height:22px;align-items:center"><i class="wait"></i><i class="spin"></i><i class="spin"></i></div>
+      <p class="asks"><b>checkout-api</b> wants to edit a file</p>
+      <div class="code">/w/checkout-api/src/pay.ts<del>- await charge(order)</del><ins>+ await retry(() =&gt; charge(order), { times: 3 })</ins></div>
+      <div class="answers"><button data-say="Denied. checkout-api was told no.">Deny</button><button class="allow" data-say="Allowed. checkout-api is back to work." data-ok><span>Allow</span></button></div>
+    </div>
+
+    <div class="panel" data-panel="download">
+      <div style="display:flex;gap:8px;height:22px;align-items:center"><i class="wait"></i></div>
+      <p class="asks"><b>You</b> want to download a file</p>
+      <div class="code">Notch-0.1.2.dmg<ins>+ 2.8 MB, from github.com/sanskarOH/blood-notch</ins></div>
+      <div class="answers"><button data-say="No hard feelings. The source is on GitHub.">Deny</button><a class="allow" id="allow-download" href="https://github.com/sanskarOH/blood-notch/releases/download/v0.1.2/Notch-0.1.2.dmg" data-say="Downloading. Here's how to open it." data-ok data-next="#install"><span>Allow</span></a></div>
+    </div>
+
+    <div class="panel small" data-panel="say" role="status"><p id="say"></p></div>
+
+    <div class="panel" data-panel="agents">
+      <div class="row"><i class="spin"></i><div><b>checkout-api</b><span>Retry payments when the bank times out</span></div><div><i data-since="13">13s</i>137k tokens</div></div>
+      <div class="row"><i class="spin"></i><div><b>mobile-app</b><span>Fix the login screen on small phones</span></div><div><i data-since="16">16s</i>51k tokens</div></div>
+      <div class="row"><svg class="tick" viewBox="0 0 24 24"><path d="M4 13l5 5L20 6"/></svg><div><b>docs-site</b><span>Write the install guide</span></div><div>7m ago<br>26k tokens</div></div>
+    </div>
+
+    <div class="panel" data-panel="music">
+      <div class="song">
+        <img src="cover.webp" alt="" width="170" height="170">
+        <div>
+          <strong>Blade Fury</strong><span class="by">VØJ, ATSMXN</span>
+          <div class="track"><div id="played"></div></div>
+          <div class="times"><span id="now">0:00</span><span>0:32</span></div>
+          <div class="keys">
+            <button id="again" aria-label="Back to the start"><svg viewBox="0 0 24 24"><path class="f" d="M12 5v14L2 12zM22 5v14l-10-7z"/></svg></button>
+            <button id="play" aria-label="Play"><svg viewBox="0 0 24 24"><path class="f" id="glyph" d="M6 3l15 9-15 9z"/></svg></button>
+            <button id="skip" aria-label="Forward five seconds"><svg viewBox="0 0 24 24"><path class="f" d="M12 5v14l10-7zM2 5v14l10-7z"/></svg></button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" data-panel="today">
+      <div class="day">
+        <div>
+          <div class="meet"><div><strong>Design review</strong><span>In 2 min</span></div><button class="pill" data-say="In the app, this opens your call." data-ok>Join</button></div>
+          <div class="meet"><div><strong>Weekly planning</strong><span class="later">Later today</span></div></div>
+        </div>
+        <div class="focus"><span>Focus</span><output id="timer" aria-live="off">25:00</output><div><button data-min="25">25 min</button><button data-min="50">50 min</button></div></div>
+      </div>
+    </div>
+
+    <div class="panel" data-panel="shelf"><ul id="items"></ul></div>
+  </div>
+</aside>
+
+<main id="top">
+  <section class="scene" data-notch="request">
+    <h1>Your Mac’s notch has a job now.</h1>
+    <div>
+      <p>Blood Notch shows what your Claude Code sessions are doing, and brings their requests to you. Allow or deny them right there, without hunting for the Terminal tab.</p>
+      <div class="go"><a class="btn" data-download href="https://github.com/sanskarOH/blood-notch/releases/download/v0.1.2/Notch-0.1.2.dmg">Download for Mac</a><a class="btn plain" href="#video">Watch the video</a></div>
+      <p class="fine">Free and open source. Needs Apple silicon and macOS 15 or later.</p>
+    </div>
+  </section>
+
+  <section class="film" id="video" data-notch="closed">
+    <figure>
+      <video id="film" src="notch.mp4" poster="poster.jpg" controls playsinline preload="none" aria-label="Blood Notch in 32 seconds, with music and on-screen captions"></video>
+      <figcaption><span>32 seconds, best with the sound on.</span><span>Music: VØJ, ATSMXN, <a href="https://ncs.io/bladefury">Blade Fury</a>, provided by NoCopyrightSounds</span></figcaption>
+    </figure>
+  </section>
+
+  <section class="scene" id="features" data-notch="agents">
+    <h2>Every agent and every token, up top.</h2>
+    <div><p>See what each session was asked, how long it has been at it and how many tokens it has used. In the app, clicking one opens its Terminal tab.</p></div>
+  </section>
+
+  <section class="scene" data-notch="today">
+    <h2>It taps you before the meeting starts.</h2>
+    <div><p>The notch opens two minutes ahead with a Join button for Google Meet, Zoom or Teams. There’s a focus timer too. Start one: it really counts down.</p></div>
+  </section>
+
+  <section class="scene" data-notch="music">
+    <h2>Spotify without switching windows.</h2>
+    <div><p>See what’s playing, pause it or skip it. Here the buttons control the video’s soundtrack, so go on, press play.</p></div>
+  </section>
+
+  <section class="scene" data-notch="shelf">
+    <h2>Drop it here. Drag it out anywhere.</h2>
+    <div>
+      <p>Park files, links and text on the shelf, then drag them into a chat, a web page or an editor. Try it with one of these, or any file from your desktop. Nothing gets uploaded.</p>
+      <div class="chips"><button draggable="true" data-kind="file">server.ts</button><button draggable="true" data-kind="folder">screens</button><button draggable="true" data-kind="link">example.com</button><button draggable="true" data-kind="text">Ship on Friday</button></div>
+    </div>
+  </section>
+
+  <section class="scene" data-notch="agents">
+    <h2>Make it yours. This page too.</h2>
+    <form id="looks">
+      <p>Pick from the app’s fonts and colours, and everything here changes with you.</p>
+      <fieldset><legend>Font</legend><div class="pick" id="fonts"></div></fieldset>
+      <fieldset><legend>Colour</legend><div class="pick" id="hues"></div></fieldset>
+    </form>
+  </section>
+
+  <section class="plainly" data-notch="closed">
+    <h2>Nothing is approved without your click.</h2>
+    <ul>
+      <li>Allow ignores clicks for the first 0.6 seconds, so a stray click can’t approve anything.</li>
+      <li>If the app is closed or crashes, Claude Code asks in Terminal as usual.</li>
+      <li>Token counts come from logs already on your Mac. Nothing is sent anywhere.</li>
+      <li>The one thing it fetches is the current song’s cover, from Spotify.</li>
+    </ul>
+  </section>
+
+  <section class="plainly" data-notch="closed" style="padding-top:0">
+    <h2>It barely uses your Mac.</h2>
+    <div>
+      <table>
+        <caption>Measured on an Apple M5 with 24 GB, on 30 December 2026</caption>
+        <thead><tr><th>State</th><th>CPU, one core</th><th>Memory</th></tr></thead>
+        <tbody>
+          <tr><th>Closed, nothing running</th><td>0.03%</td><td>26 MB</td></tr>
+          <tr><th>Closed, 15 agents working</th><td>0.15%</td><td>27 MB</td></tr>
+          <tr><th>Music tab open</th><td>0.25%</td><td>85 MB</td></tr>
+          <tr><th>Agents tab open, 4 working</th><td>8.5%</td><td>not measured</td></tr>
+        </tbody>
+      </table>
+      <p class="fine" style="margin-top:14px">The agents were simulated, and each figure is one short sample. macOS’s own screen drawing isn’t counted. <a href="https://github.com/sanskarOH/blood-notch#benchmarks">See every measurement</a></p>
+    </div>
+  </section>
+
+  <section class="plainly" id="install" data-notch="closed" style="padding-top:60px">
+    <div>
+      <h2>Set up in three steps.</h2>
+      <div class="go"><a class="btn" data-download href="https://github.com/sanskarOH/blood-notch/releases/download/v0.1.2/Notch-0.1.2.dmg">Download for Mac</a></div>
+      <p class="fine">Tested only on macOS 26.4, on a Mac with a camera notch. <a href="https://github.com/sanskarOH/blood-notch/releases">All releases and checksums</a></p>
+    </div>
+    <div>
+      <ol>
+        <li><div><h3>Drag Notch to Applications</h3><p>Open the disk image first.</p></div></li>
+        <li><div><h3>Tell macOS it’s fine</h3><p>macOS stops it the first time, because the app isn’t registered with Apple. Go to System Settings, then Privacy &amp; Security, scroll down and click Open Anyway.</p></div></li>
+        <li><div><h3>Hover over the notch and click Connect</h3><p>It backs up your Claude Code settings, then adds its hooks. New sessions show up from then on.</p></div></li>
+      </ol>
+      <p style="margin-top:36px">Rather build it yourself? With <a href="https://github.com/anomalyco/blood">Blood</a> 0.0.26 and Apple’s command line tools:</p>
+      <pre tabindex="0">git clone https://github.com/sanskarOH/blood-notch
+cd blood-notch
+./build.sh
+open build/Notch.app</pre>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="me">
+    <img src="me.webp" alt="Sanskar, smiling behind a pink glass bottle" width="96" height="96" loading="lazy">
+    <div><strong>Made by Sanskar</strong>A systematically unorganised developer.<nav aria-label="Sanskar elsewhere"><a href="https://github.com/sanskarOH">GitHub</a><a href="https://x.com/sanskaroh">@sanskaroh on X</a></nav></div>
+  </div>
+  <a class="btn plain" style="color:#000;background:var(--hue)" href="https://github.com/sanskarOH/blood-notch">Star it on GitHub</a>
+  <p class="legal">Written in Blood and Objective-C, under the MIT licence. The sessions, meetings and files on this page are made up. This is an independent project, not made or endorsed by Anthropic, Apple or Spotify. Fonts are used under the <a href="https://github.com/sanskarOH/blood-notch/tree/main/resources/fonts">SIL Open Font License</a>.</p>
+</footer>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const notch = $('#notch'), film = $('#film'), root = document.documentElement;
+const panels = Object.fromEntries($$('[data-panel]').map(p => [p.dataset.panel, p]));
+let state = 'closed', scene = $('[data-notch]'), openedAt = 0, holdUntil = 0, back;
+
+// ---- Tabs, shared by the four panels that have them
+const TABS = {
+  agents: ['Agents', '<rect class="f" x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M12 15h4" stroke="#000"/>'],
+  music: ['Music', '<path d="M9 18V5l11-2v13"/><circle class="f" cx="6.5" cy="18" r="3.5"/><circle class="f" cx="17.5" cy="16" r="3.5"/>'],
+  today: ['Today', '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 13h.01M12 13h.01M16 13h.01M8 17h.01M12 17h.01"/>'],
+  shelf: ['Shelf', '<path d="M3 13l3-8h12l3 8v6H3zM3 13h5l1.5 3h5L16 13h5"/>'],
+};
+for (const name in TABS) {
+  const nav = document.createElement('nav');
+  nav.className = 'tabs'; nav.setAttribute('aria-label', 'Notch tabs');
+  nav.innerHTML = Object.entries(TABS).map(([k, [label, d]]) => `<button data-tab="${k}" aria-label="${label}" ${k === name ? 'aria-current="true"' : ''}><svg viewBox="0 0 24 24">${d}</svg></button>`).join('');
+  panels[name].prepend(nav);
+}
+
+function show(name) {
+  clearTimeout(back);
+  if (name !== state) openedAt = performance.now();
+  state = name;
+  for (const k in panels) { panels[k].classList.toggle('on', k === name); panels[k].inert = k !== name; }
+  notch.classList.toggle('open', name !== 'closed');
+  fit();
+}
+function fit() {
+  root.style.setProperty('--nw', panels[state].offsetWidth + 'px');
+  root.style.setProperty('--nh', panels[state].offsetHeight + 'px');
+}
+const home = () => show(scene.dataset.notch);
+function say(text, ok) {
+  $('#say').textContent = text;
+  $('#say').style.color = ok ? 'var(--teal)' : '';
+  show('say');
+  holdUntil = Date.now() + 2600;
+  back = setTimeout(home, 2600);
+}
+
+notch.addEventListener('click', e => {
+  const tab = e.target.closest('[data-tab]'), says = e.target.closest('[data-say]'), min = e.target.closest('[data-min]');
+  if (e.target.closest('#strip')) show('agents');
+  if (tab) { show(tab.dataset.tab); $('[aria-current]', panels[state]).focus({ preventScroll: true }); }
+  if (min) startFocus(+min.dataset.min);
+  if (says) {
+    // Like the app: Allow does nothing for the first 0.6 seconds.
+    if (says.matches('.allow') && performance.now() - openedAt < 600) return e.preventDefault();
+    if (state === 'request') scene.dataset.notch = 'closed';
+    say(says.dataset.say, 'ok' in says.dataset);
+    if (says.dataset.next) $(says.dataset.next).scrollIntoView();
+  }
+});
+notch.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && state === 'closed') show('agents'); });
+notch.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !['say', 'download'].includes(state)) home(); });
+addEventListener('keydown', e => { if (e.key === 'Escape') show('closed'); });
+$$('[data-download]').forEach(a => a.addEventListener('click', e => {
+  if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+  e.preventDefault(); show('download'); $('#allow-download').focus({ preventScroll: true });
+}));
+
+// ---- The notch follows the page
+const watch = new IntersectionObserver(es => es.forEach(e => {
+  if (!e.isIntersecting || e.target === scene) return;
+  scene = e.target;
+  if (Date.now() > holdUntil) home();
+}), { rootMargin: '-55% 0px -44% 0px' });
+$$('[data-notch]').forEach(s => watch.observe(s));
+
+// ---- Music: the buttons drive the video
+const clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+$('#play').onclick = () => film.paused ? film.play() : film.pause();
+$('#again').onclick = () => film.currentTime = 0;
+$('#skip').onclick = () => film.currentTime = Math.min(31.9, film.currentTime + 5);
+film.addEventListener('timeupdate', () => { $('#played').style.width = film.currentTime / 32 * 100 + '%'; $('#now').textContent = clock(film.currentTime); });
+for (const ev of ['play', 'pause', 'ended']) film.addEventListener(ev, () => {
+  $('#glyph').setAttribute('d', film.paused ? 'M6 3l15 9-15 9z' : 'M5 3h5v18H5zM14 3h5v18h-5z');
+  $('#play').setAttribute('aria-label', film.paused ? 'Play' : 'Pause');
+  tick();
+});
+
+// ---- Clocks
+let ends = 0;
+function startFocus(min) { ends = Date.now() + min * 60000; tick(); }
+const start = Date.now();
+function tick() {
+  const left = Math.max(0, Math.ceil((ends - Date.now()) / 1000));
+  if (ends) $('#timer').textContent = clock(left);
+  $('#status').textContent = left ? clock(left) : film.paused ? '' : innerWidth > 560 ? '♪ Blade Fury' : '♪';
+  if (ends && !left) { ends = 0; $('#timer').textContent = '25:00'; say('Focus done. Take a break.', true); }
+  const t = Math.floor((Date.now() - start) / 1000);
+  $$('[data-since]').forEach(i => { const s = +i.dataset.since + t; i.textContent = s < 60 ? s + 's' : Math.floor(s / 60) + 'm'; });
+  $('#clock').textContent = new Date().toLocaleString('en', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+}
+setInterval(tick, 1000); tick();
+
+// ---- Shelf: names only, nothing is read or uploaded
+const ICON = {
+  file: '<path d="M6 2h8l5 5v15H6zM14 2v5h5"/>', folder: '<path d="M3 6h6l2 2h10v12H3z"/>',
+  link: '<path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/>', text: '<path d="M4 6h16M4 12h16M4 18h9"/>',
+};
+function shelve(name, kind) {
+  const li = document.createElement('li'), label = document.createElement('span');
+  li.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[kind]}</svg>`;
+  label.textContent = label.title = name; li.append(label); li.className = 'new';
+  $('#items').append(li);
+  if ($('#items').children.length > 5) $('#items').firstChild.remove();
+}
+shelve('invoice-march.pdf', 'file');
+let carried;
+$$('.chips button').forEach(b => {
+  b.onclick = () => { show('shelf'); shelve(b.textContent, b.dataset.kind); };
+  b.ondragstart = e => { carried = b; e.dataTransfer.setData('text/plain', b.textContent); };
+  b.ondragend = () => carried = null;
+});
+// A file dropped beside the notch must not make the browser leave the page.
+addEventListener('dragover', e => { e.preventDefault(); if (state !== 'shelf') show('shelf'); notch.classList.toggle('drop', notch.contains(e.target)); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) { notch.classList.remove('drop'); home(); } });
+addEventListener('drop', e => {
+  e.preventDefault(); notch.classList.remove('drop');
+  if (!notch.contains(e.target)) return;
+  const files = [...e.dataTransfer.files], url = e.dataTransfer.getData('text/uri-list'), text = e.dataTransfer.getData('text/plain');
+  if (carried) shelve(carried.textContent, carried.dataset.kind);
+  else if (files.length) files.slice(0, 5).forEach(f => shelve(f.name, 'file'));
+  else if (url || text) shelve((url || text).slice(0, 80), url ? 'link' : 'text');
+});
+
+// ---- Looks. `fit` evens out how large each font runs.
+const FONTS = { Classic: 1.12, Bubble: 1.1, Quirky: 1.12, Wide: 1, Pixel: 1.08, Hand: 1.4, Code: .95, Space: 1 };
+const HUES = { Violet: '160 140 255', Ocean: '90 175 255', Mint: '80 235 195', Lime: '180 235 80', Sunset: '255 145 75', Rose: '255 115 170', Silver: '215 218 225' };
+$('#fonts').innerHTML = Object.keys(FONTS).map(f => `<label><input type="radio" name="font" value="${f}" ${f === 'Wide' ? 'checked' : ''}><span style="font-family:${f}">${f === 'Hand' ? 'Handwritten' : f}</span></label>`).join('');
+$('#hues').innerHTML = Object.entries(HUES).map(([n, c]) => `<label class="dot"><input type="radio" name="hue" value="${c}" aria-label="${n}" ${n === 'Violet' ? 'checked' : ''}><span style="--c:rgb(${c})" title="${n}"></span></label>`).join('');
+$('#looks').onchange = e => {
+  if (e.target.name === 'hue') return root.style.setProperty('--hue', `rgb(${e.target.value})`);
+  root.style.setProperty('--face', e.target.value); root.style.setProperty('--panel-face', e.target.value); root.style.setProperty('--fit', FONTS[e.target.value]);
+  document.fonts.ready.then(fit);
+};
+
+show('closed');
+addEventListener('resize', fit);
+document.fonts.ready.then(() => setTimeout(() => { if (state === 'closed' && Date.now() > holdUntil) home(); }, 700));
+</script>
+</body>
+</html>
