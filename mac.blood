@@ -1,0 +1,67 @@
+/// Terminal and Spotify, through AppleScript.
+namespace notch.mac
+
+/// Spotify's state; `running` is false when the app is closed.
+@derive(Eq, Show)
+pub struct Track { pub running: bool = false, pub playing: bool = false, pub title: str = "" }
+
+/// `playing|paused` on the first line and "artist – track" on the second.
+pub fn parse_track(out: str) -> Track {
+    let lines = out.trim().lines()
+    if lines.len() < 2 { return Track {} }
+    Track { running: true, playing: lines[0] == "playing", title: lines[1].clone() }
+}
+
+/// Reads the track without ever launching Spotify.
+pub fn read_track() -> Track needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/osascript")
+    cmd.args = [
+        "-e", "if application \"Spotify\" is not running then return \"\"",
+        "-e", "tell application \"Spotify\"",
+        "-e", "if player state is stopped then return \"\"",
+        "-e", "return (player state as text) & linefeed & (artist of current track) & \" – \" & (name of current track)",
+        "-e", "end tell",
+    ]
+    try { parse_track(std.sys.Process.run_status(cmd)?.stdout) } catch { std.sys.IoError { .. } => Track {} }
+}
+
+/// Runs a program without waiting for it, so a permission prompt cannot freeze the notch.
+/// Every argument is passed on as it is; none is read as shell code.
+pub fn start(program: str, args: Vec<str>) needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", "\"$0\" \"$@\" </dev/null >/dev/null 2>&1 &", program.clone()]
+    for a in args { cmd.args.push(a.clone()) }
+    let _ = try std.sys.Process.run_status(cmd)
+}
+
+/// `verb` is one of the fixed words the notch's own buttons send.
+pub fn spotify(verb: str) needs { std.sys.Process } {
+    start("/usr/bin/osascript", ["-e", "tell application \"Spotify\" to $verb"])
+}
+
+/// Brings the Terminal tab that runs on `tty` to the front.
+pub fn show_terminal(tty: str) needs { std.sys.Process } {
+    start("/usr/bin/osascript", [
+        "-e", "on run argv",
+        "-e", "tell application \"Terminal\"",
+        "-e", "repeat with w in windows",
+        "-e", "repeat with t in tabs of w",
+        "-e", "if tty of t is (item 1 of argv) then",
+        "-e", "set selected of t to true",
+        "-e", "set index of w to 1",
+        "-e", "activate",
+        "-e", "return",
+        "-e", "end if",
+        "-e", "end repeat",
+        "-e", "end repeat",
+        "-e", "end tell",
+        "-e", "end run",
+        "/dev/$tty",
+    ])
+}
+
+test "track output" {
+    assert parse_track("playing\nAir – La femme d'argent\n") == Track { running: true, playing: true, title: "Air – La femme d'argent" }
+    assert !parse_track("paused\nA – B\n").playing
+    assert !parse_track("").running
+}

@@ -1,0 +1,163 @@
+/// What the notch knows: every Claude Code session and every open permission request. No I/O.
+namespace notch.board
+
+@derive(Copy, Eq, Show)
+pub enum Status { Working, Waiting, Done, Failed }
+
+/// One message from the hook helper to the app, sent as a single line of JSON.
+@derive(std.Json)
+pub struct Event {
+    pub kind: str
+    pub session: str = ""
+    pub cwd: str = ""
+    pub tty: str = ""
+    pub pid: u64 = 0
+    pub tool: str = ""
+    pub detail: str = ""
+    /// False when the request can only be answered in the terminal.
+    pub answerable: bool = false
+}
+
+pub struct Session {
+    pub id: str
+    pub cwd: str
+    pub tty: str
+    pub pid: u64
+    pub status: Status
+}
+
+/// `id` is the helper's connection: closing it withdraws the request.
+pub struct Request {
+    pub id: i32
+    pub session: str
+    pub project: str
+    pub tool: str
+    pub detail: str
+}
+
+pub struct Board {
+    pub sessions: Vec<Session> = []
+    pub requests: Vec<Request> = []
+    /// When the first request reached the front of the queue.
+    pub front_since: u64 = 0
+    pub alert: str = ""
+    pub alert_failed: bool = false
+    pub alert_until: u64 = 0
+}
+
+const ALERT_NS: u64 = 4_000_000_000
+/// A request must be on screen this long before Allow counts, so a click aimed at something else
+/// (or a double click on the previous request) cannot approve it.
+const ALLOW_DELAY_NS: u64 = 600_000_000
+
+/// The last folder of a path.
+pub fn project_of(cwd: str) -> str {
+    let parts = cwd.split("/")
+    let name = "Claude"
+    for p in parts { if !p.is_empty() { name = p.clone() } }
+    name
+}
+
+pub fn Board.index(b: Board, session: str) -> Option<u64> {
+    for i in 0..b.sessions.len() { if b.sessions[i].id == session { return .Some(i) } }
+    .None
+}
+
+pub fn Board.count(b: Board, status: Status) -> u64 {
+    let n: u64 = 0
+    for s in b.sessions { if s.status == status { n += 1 } }
+    n
+}
+
+priv fn Board.keep_requests(mut b: Board, now: u64, keep: Request -> bool) {
+    let front = if b.requests.len() > 0 { b.requests[0].id } else { -1 }
+    let kept: Vec<Request> = []
+    for r in b.requests { if keep(r) { kept.push(r.clone()) } }
+    b.requests = kept
+    if b.requests.len() > 0 && b.requests[0].id != front { b.front_since = now }
+}
+
+/// The helper hung up: answered in the terminal, cancelled or timed out.
+pub fn Board.withdraw(mut b: Board, id: i32, now: u64) {
+    b.keep_requests(now) { r => r.id != id }
+}
+
+/// Whether `id` may be allowed now: it must be the request on screen, and have been there a moment.
+pub fn Board.can_allow(b: Board, id: i32, now: u64) -> bool {
+    b.requests.len() > 0 && b.requests[0].id == id && now >= b.front_since + ALLOW_DELAY_NS
+}
+
+/// Marks a request answered from the notch.
+pub fn Board.answered(mut b: Board, id: i32, now: u64) {
+    for r in b.requests {
+        if r.id == id {
+            if b.index(r.session) is .Some(i) { b.sessions[i].status = .Working }
+        }
+    }
+    b.withdraw(id, now)
+}
+
+/// Forgets a session whose process is gone.
+pub fn Board.forget(mut b: Board, session: str, now: u64) {
+    b.keep_requests(now) { r => r.session != session }
+    let kept: Vec<Session> = []
+    for s in b.sessions { if s.id != session { kept.push(s.clone()) } }
+    b.sessions = kept
+}
+
+/// Applies one hook event that arrived on connection `conn`.
+pub fn Board.apply(mut b: Board, e: Event, conn: i32, now: u64) {
+    if e.session.is_empty() { return }
+    if e.kind == "SessionEnd" { b.forget(e.session, now); return }
+    let status: Status = if e.kind == "PermissionRequest" { .Waiting }
+        else if e.kind == "SessionStart" || e.kind == "Stop" { .Done }
+        else if e.kind == "StopFailure" { .Failed }
+        else { .Working }
+    let i = b.index(e.session) ?? b.sessions.len()
+    if i == b.sessions.len() {
+        b.sessions.push(Session { id: e.session.clone(), cwd: "", tty: "", pid: 0, status })
+    }
+    b.sessions[i].status = status
+    if !e.cwd.is_empty() { b.sessions[i].cwd = e.cwd.clone() }
+    if !e.tty.is_empty() { b.sessions[i].tty = e.tty.clone() }
+    if e.pid > 0 { b.sessions[i].pid = e.pid }
+    let project = project_of(b.sessions[i].cwd)
+    if e.kind == "PermissionRequest" {
+        if e.answerable {
+            if b.requests.len() == 0 { b.front_since = now }
+            b.requests.push(Request {
+                id: conn, session: e.session.clone(), project, tool: e.tool.clone(), detail: e.detail.clone()
+            })
+        } else {
+            b.alert = "$project needs you in Terminal"
+            b.alert_failed = false
+            b.alert_until = now + ALERT_NS
+        }
+    } else if e.kind == "PostToolUse" || e.kind == "PostToolUseFailure" {
+        // It ran, so its request was answered in the terminal.
+        b.keep_requests(now) { r => r.session != e.session || r.tool != e.tool || r.detail != e.detail }
+        for r in b.requests { if r.session == e.session { b.sessions[i].status = .Waiting } }
+    } else if e.kind == "UserPromptSubmit" {
+        b.keep_requests(now) { r => r.session != e.session }
+    } else if e.kind == "Stop" || e.kind == "StopFailure" {
+        // The turn is over, so nothing it asked for can still be open.
+        b.keep_requests(now) { r => r.session != e.session }
+        b.alert_failed = e.kind == "StopFailure"
+        b.alert = if b.alert_failed { "$project failed" } else { "$project is done" }
+        b.alert_until = now + ALERT_NS
+    }
+}
+
+/// At most `n` characters of `s` on one line.
+pub fn clip(s: str, n: u64) -> str {
+    let out = s.replace("\n", " ")
+    let seen: u64 = 0
+    let at: u64 = 0
+    while at < out.len() {
+        if seen == n { return "${out[0..at]}…" }
+        at += 1
+        while at < out.len() && !out.is_char_boundary(at) { at += 1 }
+        seen += 1
+    }
+    out
+}

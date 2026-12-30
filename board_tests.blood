@@ -1,0 +1,80 @@
+namespace notch.board.tests
+
+priv fn ev(kind: str, session: str) -> notch.board.Event {
+    notch.board.Event { kind: kind.clone(), session: session.clone(), cwd: "/Users/me/shop-api", tool: "Bash", detail: "npm install", answerable: true }
+}
+
+priv fn status(b: notch.board.Board, session: str) -> Option<notch.board.Status> {
+    if b.index(session) is .Some(i) { .Some(b.sessions[i].status) } else { .None }
+}
+
+test "a session moves through every state" {
+    let b = notch.board.Board {}
+    b.apply(ev("SessionStart", "a"), 1, 0)
+    assert status(b, "a") == .Some(.Done)
+    b.apply(ev("UserPromptSubmit", "a"), 1, 0)
+    assert status(b, "a") == .Some(.Working)
+    b.apply(ev("PermissionRequest", "a"), 5, 0)
+    assert status(b, "a") == .Some(.Waiting)
+    b.apply(ev("PostToolUse", "a"), 1, 0)
+    assert status(b, "a") == .Some(.Working)
+    b.apply(ev("StopFailure", "a"), 1, 0)
+    assert status(b, "a") == .Some(.Failed)
+    assert b.alert == "shop-api failed"
+    b.apply(ev("SessionEnd", "a"), 1, 0)
+    assert status(b, "a") is .None
+}
+
+test "requests queue and the next one needs its own delay" {
+    let b = notch.board.Board {}
+    b.apply(ev("PermissionRequest", "a"), 5, 1_000)
+    b.apply(ev("PermissionRequest", "b"), 6, 2_000)
+    assert !b.can_allow(5, 1_000)
+    assert b.can_allow(5, 1_000_000_000)
+    assert !b.can_allow(6, 1_000_000_000)
+    b.answered(5, 1_000_000_000)
+    assert status(b, "a") == .Some(.Working)
+    assert b.requests.len() == 1
+    assert !b.can_allow(6, 1_100_000_000)
+    assert b.can_allow(6, 1_700_000_000)
+}
+
+test "a request answered elsewhere disappears" {
+    let b = notch.board.Board {}
+    b.apply(ev("PermissionRequest", "a"), 5, 0)
+    b.withdraw(5, 0)
+    assert b.requests.len() == 0
+    assert !b.can_allow(5, 9_000_000_000)
+    b.apply(ev("PermissionRequest", "a"), 6, 0)
+    b.apply(ev("Stop", "a"), 1, 0)
+    assert b.requests.len() == 0
+    b.apply(ev("PermissionRequest", "a"), 7, 0)
+    b.forget("a", 0)
+    assert b.requests.len() == 0 && b.sessions.len() == 0
+}
+
+test "a tool that ran clears its own request and no other" {
+    let b = notch.board.Board {}
+    b.apply(ev("PermissionRequest", "a"), 5, 0)
+    b.apply(notch.board.Event { detail: "rm x", ..ev("PermissionRequest", "a") }, 6, 0)
+    b.apply(ev("PostToolUse", "a"), 1, 0)
+    assert b.requests.len() == 1 && b.requests[0].id == 6
+    assert status(b, "a") == .Some(.Waiting)
+    b.apply(ev("UserPromptSubmit", "a"), 1, 0)
+    assert b.requests.len() == 0
+    assert status(b, "a") == .Some(.Working)
+}
+
+test "a question for the terminal never becomes an approval" {
+    let b = notch.board.Board {}
+    b.apply(notch.board.Event { answerable: false, ..ev("PermissionRequest", "a") }, 5, 0)
+    assert b.requests.len() == 0
+    assert status(b, "a") == .Some(.Waiting)
+    assert b.alert == "shop-api needs you in Terminal"
+}
+
+test "clip counts characters, not bytes" {
+    assert notch.board.clip("héllo wörld", 5) == "héllo…"
+    assert notch.board.clip("a\nb", 9) == "a b"
+    assert notch.board.project_of("/Users/me/x/") == "x"
+}

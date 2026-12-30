@@ -1,0 +1,36 @@
+namespace notch.hook.tests
+
+test "a Bash request carries its exact command" {
+    let e = notch.hook.parse("{\"session_id\":\"s\",\"cwd\":\"/w\",\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rm -rf a\\nls\",\"description\":\"tidy up\"},\"extra\":[1]}")?
+    assert e.detail == "rm -rf a\nls"
+    assert e.answerable && e.session == "s" && e.cwd == "/w"
+}
+
+test "other tools show their whole input" {
+    let e = notch.hook.parse("{\"session_id\":\"s\",\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/a\",\"content\":\"x\"}}")?
+    assert e.answerable && e.detail.contains("/a") && e.detail.contains("content")
+}
+
+test "questions, plans, oversized and empty requests stay in the terminal" {
+    let ask = notch.hook.parse("{\"session_id\":\"s\",\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"AskUserQuestion\",\"tool_input\":{\"q\":1}}")?
+    let plan = notch.hook.parse("{\"session_id\":\"s\",\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"ExitPlanMode\",\"tool_input\":{\"plan\":\"p\"}}")?
+    let none = notch.hook.parse("{\"session_id\":\"s\",\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Bash\"}")?
+    let long = ""
+    for _ in 0..2000u64 { long.push("0123456789") }
+    let big = notch.hook.parse("{\"session_id\":\"s\",\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$long\"}}")?
+    assert !ask.answerable && !plan.answerable && !none.answerable && !big.answerable
+}
+
+test "only a clear answer becomes a decision" {
+    assert notch.hook.decision("allow\n").contains("\"behavior\":\"allow\"")
+    assert notch.hook.decision("deny\n").contains("\"behavior\":\"deny\"")
+    assert notch.hook.decision("") == ""
+    assert notch.hook.decision("allowed") == ""
+}
+
+test "the terminal is found through parent processes" {
+    let ps = "  10     1 ??\n  20    10 ttys003\n  30    20 ??\n  40    30 ??\n"
+    assert notch.hook.terminal_of(ps, 40) == (20, "ttys003")
+    assert notch.hook.terminal_of(ps, 10) == (0, "")
+    assert notch.hook.terminal_of(ps, 99) == (0, "")
+}
