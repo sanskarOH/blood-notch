@@ -168,7 +168,12 @@ fn draw_strip(s: State, accent: ui.Color, w: f32, mut v: ui.View<Msg>) {
                 if n > GLYPHS { say(mut v, "more", "+${n - GLYPHS}", DIM, font(12.0, SEMIBOLD)) }
             }
             v.space()
-            if s.focus_until > 0 {
+            if s.soon() is .Some(left) {
+                v.icon("meeting", "calendar", ui.Size.new(16.0, 16.0), ui.IconSpec { pt_size: 11.5, weight: 2, tint: .Color(accent) })
+                v.rect("mgap", ui.Box { w: .Fixed(4.0) })
+                say(mut v, "soon", "${(left + 59) / 60}m", accent, ui.Font { tabular_digits: true, ..font(12.5, SEMIBOLD) })
+                if s.track.playing { v.rect("gap", ui.Box { w: .Fixed(8.0) }) }
+            } else if s.focus_until > 0 {
                 say(mut v, "focus", "${(s.focus_left() + 59) / 60}m", accent, ui.Font { tabular_digits: true, ..font(12.5, SEMIBOLD) })
                 if s.track.playing { v.rect("gap", ui.Box { w: .Fixed(8.0) }) }
             }
@@ -182,6 +187,18 @@ fn draw_alert(s: State, accent: ui.Color, w: f32, mut v: ui.View<Msg>) {
         if !s.board.alert_tty.is_empty() { v.on_click(.Show(s.board.alert_tty.clone())) }
         draw_glyph(mut v, "g", if s.board.alert_failed { .Failed } else if s.board.alert.ends_with("Terminal") { .Waiting } else { .Done }, accent)
         say(mut v, "a", notch.board.clip(s.board.alert, 46), TEXT, font(13.0, MEDIUM))
+    }
+}
+
+/// A meeting about to start.
+fn draw_heads(s: State, m: notch.day.Meeting, accent: ui.Color, w: f32, mut v: ui.View<Msg>) {
+    v.row("heads", ui.Box { w: .Fixed(w), h: .Fixed(56.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(22.0, 0.0) }) { mut v =>
+        v.col("t", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            say(mut v, "n", notch.board.clip(m.title, 32), TEXT, font(15.0, SEMIBOLD))
+            say(mut v, "in", notch.day.until(m.starts_in - std.num.min(s.day_age(), m.starts_in)), accent, font(13.0, MEDIUM))
+        }
+        if !m.link.is_empty() { pill(mut v, "join", "Join", 68.0, accent, ui.Color.from_rgb(0x000000, 1.0), .Join(m.link.clone())) }
+        symbol(mut v, "close", "Dismiss", "xmark", 32.0, 12.0, DIM, .Dismiss)
     }
 }
 
@@ -547,6 +564,7 @@ fn draw(_w: Win, s: State, mut v: ui.View<Msg>) {
                     match s.view() {
                         .Idle => {}
                         .Alert => draw_alert(s, accent, w, mut v)
+                        .Heads => for m in s.day.meetings { if m.key == s.heads { draw_heads(s, m, accent, w, mut v) } }
                         .Request => v.col("request", inner) { mut v => draw_request(s, s.board.requests[0], mut v) }
                         .Panel => match s.tab {
                             .Agents => v.stack("agents", inner) { mut v =>

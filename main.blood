@@ -17,7 +17,7 @@ enum Msg {
     /// Asks for the calendar, joins a meeting, and starts a focus timer in minutes, where 0 stops it.
     Calendar, Join(str), Focus(u64)
     /// Shows a meeting in Calendar, drafts a mail about it, and takes it off the list or brings all back.
-    Page(str), Mail(str, str), Hide(str), Unhide
+    Page(str), Mail(str, str), Hide(str), Unhide, Dismiss
     /// The right-click menu of a session, and what is in it.
     Menu(str), Folder(str), Copy(str), Mute(str), End(str)
     /// A click on empty notch: nothing to do.
@@ -55,6 +55,12 @@ struct State {
     day_at: u64 = 0
     /// Meetings taken off the list. The calendar still has them.
     hidden: Vec<str> = []
+    /// The meeting about to start that the notch opened for, until when, and the ones already announced.
+    heads: str = ""
+    heads_until: u64 = 0
+    /// Set when that was closed by a click, so the panel stays shut until the pointer has left.
+    shut: bool = false
+    warned: Vec<str> = []
     focus_until: u64 = 0
     /// The bar being dragged and how far along it is.
     drag: Option<(Bar, f32)> = .None
@@ -80,10 +86,12 @@ const MOVABLE_H: f32 = 64.0
 /// How far the window reaches above the screen, which hides the rounded top corners of the glass.
 const OVER: f32 = 30.0
 const MOVE_NS: u64 = 520_000_000
+/// How long the notch stays open for a meeting about to start.
+const HEADS_NS: u64 = 30_000_000_000
 const DWELL_NS: u64 = 110_000_000
 
 @derive(Copy)
-enum View { Idle, Alert, Request, Panel }
+enum View { Idle, Alert, Request, Heads, Panel }
 
 /// Whether the request on screen is still too new to allow.
 fn State.arming(s: State) -> bool {
@@ -113,8 +121,18 @@ fn State.lights(s: State) -> [f32; 15] {
     v
 }
 
+/// Seconds until the next meeting, in the ten minutes before it.
+fn State.soon(s: State) -> Option<u64> {
+    let gone = s.day_age()
+    for m in s.day.meetings {
+        if m.starts_in > gone && !s.hidden.contains(m.key) { return if m.starts_in - gone <= 601 { .Some(m.starts_in - gone) } else { .None } }
+    }
+    .None
+}
+
 fn State.view(s: State) -> View {
     if s.board.requests.len() > 0 { .Request }
+    else if s.now < s.heads_until { .Heads }
     else if s.hover { .Panel }
     else if s.now < s.board.alert_until { .Alert }
     else { .Idle }
@@ -123,9 +141,9 @@ fn State.view(s: State) -> View {
 /// How far the closed notch reaches past the camera on each side: enough for its marks.
 fn State.wing(s: State) -> f32 {
     let n = std.num.min(s.board.sessions.len(), GLYPHS)
-    if n == 0 && !s.track.playing && s.focus_until == 0 { return 0.0 }
+    if n == 0 && !s.track.playing && s.focus_until == 0 && s.soon() is .None { return 0.0 }
     let more: f32 = if s.board.sessions.len() > GLYPHS { 24.0 } else { 0.0 }
-    std.num.max(28.0 + n.to_f32() * 22.0 + more, if s.focus_until > 0 { 88.0 } else { 64.0 })
+    std.num.max(28.0 + n.to_f32() * 22.0 + more, if s.soon() is .Some(_) { 104.0 } else if s.focus_until > 0 { 88.0 } else { 64.0 })
 }
 
 /// The size of the black body at rest.
@@ -134,6 +152,7 @@ fn State.size(s: State) -> ui.Size {
     match s.view() {
         .Idle => closed
         .Alert => ui.Size.new(std.num.max(closed.w, 440.0), s.notch_h + 52.0)
+        .Heads => ui.Size.new(480.0, s.notch_h + 70.0)
         .Request => ui.Size.new(PANEL_W, s.notch_h + 12.0 + request_height(s.board.requests[0]))
         .Panel => ui.Size.new(PANEL_W, PANEL_H)
     }
@@ -180,8 +199,8 @@ fn shell(s: State, mut sh: ui.app.Shell<Win, Msg>) {
     })
     // Ages and an alert's end need the time; otherwise only closed sessions are looked for.
     let v = s.view()
-    if v is .Panel || v is .Alert { sh.every("second", std.time.millis(1000), .Tick) }
-    else if s.board.sessions.len() > 0 || s.focus_until > 0 { sh.every("slow", std.time.millis(5000), .Tick) }
+    if v is .Panel || v is .Alert || v is .Heads { sh.every("second", std.time.millis(1000), .Tick) }
+    else if s.board.sessions.len() > 0 || s.focus_until > 0 || s.soon() is .Some(_) { sh.every("slow", std.time.millis(5000), .Tick) }
     sh.fd(s.listener, .Connect)
     for fd in s.conns.keys_view() { sh.fd(fd, .Read(fd)) }
 }
@@ -281,7 +300,12 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { notch.hook.Na
             }
         }
         .Calendar => notch.hook.Native.day(1)
-        .Join(link) => notch.hook.Native.join("$link\0")
+        .Join(link) => {
+            notch.hook.Native.join("$link\0")
+            if s.view() is .Heads { s.heads_until = 0; s.shut = true }
+            if s.track.playing { notch.mac.spotify("pause") }
+        }
+        .Dismiss => { s.heads_until = 0; s.shut = true }
         .Page(link) => notch.hook.Native.page("$link\0")
         .Mail(to, about) => notch.hook.Native.mail("$to\0", "$about\0")
         .Hide(key) => {
@@ -346,9 +370,24 @@ fn app() -> u8 needs { std.sys.Host, ui.WindowHost, notch.hook.Native } fails { 
         s.held = s.hover && !s.pointer.load(.Relaxed) && (s.drag is .Some(_) || notch.hook.Native.over() != 0)
         if s.pointer.load(.Relaxed) || s.held { if s.entered == 0 { s.entered = s.now } } else { s.entered = 0 }
         let was = s.hover
-        s.hover = s.entered > 0 && s.now >= s.entered + DWELL_NS
+        if !s.pointer.load(.Relaxed) && notch.hook.Native.over() == 0 { s.shut = false }
+        s.hover = !s.shut && s.entered > 0 && s.now >= s.entered + DWELL_NS
         // Seeking in Spotify sends no event, so the song is read again as the panel opens.
-        if s.hover && !was { notch.mac.start(program, ["spotify"]); notch.hook.Native.day(0) }
+        if s.hover && !was { 
+            notch.mac.start(program, ["spotify"])
+            if !(s.view() is .Heads) { notch.hook.Native.day(0) }
+        }
+        // The meeting was cancelled or moved while the notch was open for it.
+        if s.heads_until > 0 && !s.day.meetings.view_of().any({ m => m.key == s.heads }) { s.heads_until = 0; s.shut = true }
+        let gone = s.day_age()
+        for m in s.day.meetings {
+            let near = m.starts_in > gone && m.starts_in - gone <= 121
+            if near && !s.hidden.contains(m.key) && !s.warned.contains(m.key) {
+                s.warned.push(m.key.clone())
+                s.heads = m.key.clone()
+                s.heads_until = s.now + HEADS_NS
+            }
+        }
         if s.focus_until > 0 && s.now >= s.focus_until {
             s.focus_until = 0
             s.board.alert = "Focus time is up"
@@ -386,6 +425,7 @@ fn app() -> u8 needs { std.sys.Host, ui.WindowHost, notch.hook.Native } fails { 
             }
         }
         if !watching {
+            notch.hook.Native.day(0)
             notch.hook.Native.watch("$path\0", "$program\0")
             watching = true
         }

@@ -182,7 +182,20 @@ static NSString *page_of(EKEvent *e) {
     return [NSString stringWithFormat:@"ical://ekevent/%@%@?method=show&options=more", when, id];
 }
 
+static EKEventStore *g_store;
+static dispatch_queue_t g_days;
+static void read_day(EKEventStore *store);
+static void refresh_day(void) { dispatch_async(g_days, ^{ read_day(g_store); }); }
+
+// The app sleeps between events, so it is woken when a meeting is ten and two minutes away.
+static void wake_in(double seconds) {
+    static NSTimer *t;
+    [t invalidate];
+    t = seconds < 90000 ? [NSTimer scheduledTimerWithTimeInterval:seconds + 0.5 repeats:NO block:^(NSTimer *_) { refresh_day(); }] : nil;
+}
+
 static void read_day(EKEventStore *store) {
+    double next = INFINITY;
     EKAuthorizationStatus a = [EKEventStore authorizationStatusForEntityType:EKEntityTypeEvent];
     NSMutableArray *out = [@[a == EKAuthorizationStatusFullAccess ? @"given" : a == EKAuthorizationStatusNotDetermined ? @"unknown" : @"refused", battery()] mutableCopy];
     if (a == EKAuthorizationStatusFullAccess) {
@@ -198,6 +211,10 @@ static void read_day(EKEventStore *store) {
             BOOL declined = NO;
             for (EKParticipant *p in e.attendees) declined |= p.isCurrentUser && p.participantStatus == EKParticipantStatusDeclined;
             if (declined) continue;
+            for (int before = 120; before <= 600; before += 480) {
+                double left = e.startDate.timeIntervalSinceNow - before;
+                if (left > 0) next = MIN(next, left);
+            }
             [out addObject:[NSString stringWithFormat:@"%.0f\t%.0f\t%@ to %@\t%@\t%@\t%@\t%@\t%@", MAX(0, e.startDate.timeIntervalSinceNow), e.endDate.timeIntervalSinceNow,
                             one_line([f stringFromDate:e.startDate]), one_line([f stringFromDate:e.endDate]), link_in(e), one_line(e.title ?: @"Untitled"),
                             one_line([NSString stringWithFormat:@"%.0f %@", (e.occurrenceDate ?: e.startDate).timeIntervalSince1970, e.calendarItemExternalIdentifier ?: @""]),
@@ -205,27 +222,27 @@ static void read_day(EKEventStore *store) {
         }
     }
     NSString *text = [out componentsJoinedByString:@"\n"];
-    dispatch_async(dispatch_get_main_queue(), ^{ tell(@"day", text); });
+    dispatch_async(dispatch_get_main_queue(), ^{ tell(@"day", text); wake_in(next); });
 }
 
 /// Reports the day. Only with `ask` may it put up the calendar question, or open Settings after a no.
 void notch_day(uint32_t ask) {
-    static EKEventStore *store;
-    static dispatch_queue_t q;
-    if (!store) {
-        store = [EKEventStore new];
-        q = dispatch_queue_create("day", DISPATCH_QUEUE_SERIAL);
-        [NSNotificationCenter.defaultCenter addObserverForName:EKEventStoreChangedNotification object:store queue:nil
-                                                    usingBlock:^(NSNotification *n) { dispatch_async(q, ^{ read_day(store); }); }];
+    if (!g_store) {
+        g_store = [EKEventStore new];
+        g_days = dispatch_queue_create("day", DISPATCH_QUEUE_SERIAL);
+        void (^again)(NSNotification *) = ^(NSNotification *n) { refresh_day(); };
+        [NSNotificationCenter.defaultCenter addObserverForName:EKEventStoreChangedNotification object:g_store queue:nil usingBlock:again];
+        [NSNotificationCenter.defaultCenter addObserverForName:NSCalendarDayChangedNotification object:nil queue:nil usingBlock:again];
+        [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:nil usingBlock:again];
     }
     EKAuthorizationStatus a = [EKEventStore authorizationStatusForEntityType:EKEntityTypeEvent];
     if (ask && a == EKAuthorizationStatusNotDetermined) {
-        [store requestFullAccessToEventsWithCompletion:^(BOOL ok, NSError *e) { dispatch_async(q, ^{ [store reset]; read_day(store); }); }];
+        [g_store requestFullAccessToEventsWithCompletion:^(BOOL ok, NSError *e) { dispatch_async(g_days, ^{ [g_store reset]; read_day(g_store); }); }];
         return;
     }
     if (ask && a != EKAuthorizationStatusFullAccess)
         [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"]];
-    dispatch_async(q, ^{ read_day(store); });
+    refresh_day();
 }
 
 void notch_join(const char *link) {

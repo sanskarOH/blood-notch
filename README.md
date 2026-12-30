@@ -9,9 +9,9 @@ A Mac notch that shows your Claude Code sessions and lets you allow or deny thei
 open build/Notch.app
 ```
 
-Hover over the notch to open it. The Agents tab lists sessions (click one to open its Terminal tab, or right-click for more, including End session) the Music tab shows and controls Spotify, and the Today tab has your meetings with a Join button, a focus timer and the battery. The open panel is glass, and its colours follow the window you are using.
+Hover over the notch to open it. The Agents tab lists sessions (click one to open its Terminal tab, or right-click for more, including End session) the Music tab shows and controls Spotify, and the Today tab lists the meetings left today, each with a Join button, next to a focus timer and the battery. Right-click a meeting to copy its link, write to the organiser, open it in Calendar or take it off this list. Two minutes before a meeting the notch opens with a Join button, which also pauses Spotify. The open panel is glass, and its colours follow the window you are using.
 
-Meetings come from the Calendar app, so a Google calendar shows up once its account is added there. Notch asks for the calendar only when you click "Show my meetings", and only reads it. All-day events are left out.
+Meetings come from the Calendar app, so a Google calendar shows up once its account is added there. Notch asks for the calendar only when you click "Show my meetings", and never changes it. All-day events are left out.
 
 macOS asks before the app may control Terminal and Spotify, and for Screen Recording, which the window colours need. Without that the notch stays violet. To keep these permissions across rebuilds, create a code signing certificate called `Notch Local Signing` in Keychain Access; `build.sh` uses it when it is there.
 
