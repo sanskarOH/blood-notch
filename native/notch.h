@@ -37,6 +37,9 @@ void notch_drag(const char *entry);
 void notch_file(const char *entry, uint32_t show);
 void notch_tidy(const char *shelf);
 
+// usage.m
+void notch_usage(const char *log);
+
 // session.m
 void notch_copy(const char *text);
 int32_t notch_end(int32_t pid, const char *tty);

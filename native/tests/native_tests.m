@@ -2,6 +2,7 @@
 // The files are included, not linked, so their static functions can be called.
 #import "../calendar.m"
 #import "../shelf.m"
+#import "../usage.m"
 
 // The rest of the app, which these checks do not reach.
 NSString *notch_socket;
@@ -80,6 +81,42 @@ static void drops(NSString *dir) {
     CHECK([fm fileExistsAtPath:file]);
 }
 
+static void add_text(NSString *path, NSString *text) {
+    NSFileHandle *f = [NSFileHandle fileHandleForWritingAtPath:path];
+    if (!f) { [NSData.data writeToFile:path atomically:NO]; f = [NSFileHandle fileHandleForWritingAtPath:path]; }
+    [f seekToEndOfFile];
+    [f writeData:[text dataUsingEncoding:NSUTF8StringEncoding]];
+}
+
+static NSString *reply(NSString *id, int out) {
+    return [NSString stringWithFormat:@"{\"type\":\"assistant\",\"message\":{\"id\":\"%@\",\"usage\":{\"input_tokens\":1,\"cache_creation_input_tokens\":10,\"cache_read_input_tokens\":100,\"output_tokens\":%d}}}\n", id, out];
+}
+
+static void token_counts(NSString *dir) {
+    NSString *log = [dir stringByAppendingString:@"/abc.jsonl"], *sub = [dir stringByAppendingString:@"/abc/subagents"];
+    NSMutableDictionary *logs = [NSMutableDictionary new];
+    CHECK([usage_of(logs, log) isEqualToString:@"abc\n0\n0\n0\n0"]);
+    // A reply is repeated, once with a newer count, and text that only mentions usage does not count.
+    add_text(log, [NSString stringWithFormat:@"{\"type\":\"user\",\"x\":\"\\\"usage\\\"\"}\n%@%@not json \"usage\"\n%@", reply(@"m1", 5), reply(@"m1", 7), reply(@"m2", 20)]);
+    CHECK([usage_of(logs, log) isEqualToString:@"abc\n2\n20\n200\n27"]);
+    CHECK([usage_of(logs, log) isEqualToString:@"abc\n2\n20\n200\n27"]);
+    // Half a line waits for its other half.
+    NSString *next = reply(@"m3", 3);
+    add_text(log, [next substringToIndex:60]);
+    CHECK([usage_of(logs, log) hasSuffix:@"\n27"]);
+    add_text(log, [next substringFromIndex:60]);
+    CHECK([usage_of(logs, log) hasSuffix:@"\n30"]);
+    [NSFileManager.defaultManager createDirectoryAtPath:sub withIntermediateDirectories:YES attributes:nil error:nil];
+    add_text([sub stringByAppendingString:@"/agent-1.jsonl"], reply(@"s1", 1000));
+    CHECK([usage_of(logs, log) hasSuffix:@"\n1030"]);
+    [[reply(@"n1", 4) dataUsingEncoding:NSUTF8StringEncoding] writeToFile:log atomically:NO];
+    CHECK([usage_of(logs, log) hasSuffix:@"\n1004"]);
+    // Longer than one read, and numbers that make no sense.
+    add_text(log, [NSString stringWithFormat:@"{\"pad\":\"%@\"}\n%@", [@"" stringByPaddingToLength:3000000 withString:@"y" startingAtIndex:0], reply(@"n2", 6)]);
+    add_text(log, @"{\"type\":\"assistant\",\"message\":{\"usage\":{\"output_tokens\":-5,\"input_tokens\":\"9\"}}}\n[\"usage\"]\n{\"type\":\"assistant\",\"message\":\"usage\"}\n");
+    CHECK([usage_of(logs, log) hasSuffix:@"\n1010"]);
+}
+
 int main(void) {
     @autoreleasepool {
         NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"notch-tests-" stringByAppendingString:NSUUID.UUID.UUIDString]];
@@ -87,6 +124,7 @@ int main(void) {
         meeting_links();
         mail_addresses();
         drops(dir);
+        token_counts(dir);
         [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
         printf("native: %d of %d checks passed\n", g_run - g_bad, g_run);
         return g_bad != 0;

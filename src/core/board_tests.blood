@@ -105,3 +105,16 @@ test "a resume command cannot carry anything else" {
     assert notch.board.resume_command("--x", "/w") == ""
     assert notch.board.resume_command("a", "w") == ""
 }
+
+test "tokens are kept for the right session and shown short" {
+    let b = notch.board.Board {}
+    b.apply(ev("SessionStart", "a"), 1, 0)
+    b.count_tokens("a\n100\n2000\n50000\n900")
+    assert b.sessions[0].usage == notch.board.Usage { sent: 2100, cached: 50000, written: 900 }
+    assert b.sessions[0].usage.fresh() == 3000
+    b.count_tokens("other\n1\n1\n1\n1")
+    b.count_tokens("a\n1")
+    assert b.sessions[0].usage.sent == 2100 && b.sessions.len() == 1
+    assert notch.board.tokens(999) == "999" && notch.board.tokens(1499) == "1k" && notch.board.tokens(999_499) == "999k"
+    assert notch.board.tokens(999_500) == "1.0M" && notch.board.tokens(12_340_000) == "12.3M"
+}

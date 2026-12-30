@@ -17,7 +17,11 @@ fn draw_agents(s: State, accent: ui.Color, mut v: ui.View<Msg>) {
                 draw_glyph(mut v, "g", glyph_of(one), accent)
                 v.col("t", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                     say(mut v, "p", notch.board.clip(notch.board.project_of(one.cwd), 40), TEXT, font(15.0, SEMIBOLD))
-                    say(mut v, "q", if one.prompt.is_empty() { "Ready for a prompt" } else { notch.board.clip(one.prompt, 64) }, DIM, font(13.0, REGULAR))
+                    let u = one.usage
+                    // With its menu open, a session shows what its tokens were.
+                    let line = if s.menu == one.id && u.fresh() > 0 { "${notch.board.tokens(u.sent)} in, ${notch.board.tokens(u.written)} out, ${notch.board.tokens(u.cached)} from cache" }
+                        else if one.prompt.is_empty() { "Ready for a prompt" } else { notch.board.clip(one.prompt, 56) }
+                    say(mut v, "q", line, DIM, font(13.0, REGULAR))
                 }
                 if one.muted { v.icon("muted", "bell.slash.fill", ui.Size.new(16.0, 16.0), ui.IconSpec { pt_size: 11.0, tint: .Color(FAINT) }) }
                 let age = notch.board.duration(s.now - std.num.min(one.since, s.now))
@@ -27,7 +31,10 @@ fn draw_agents(s: State, accent: ui.Color, mut v: ui.View<Msg>) {
                     .Failed => ("failed", CORAL)
                     .Done => (if one.asked_at == 0 { "" } else { "$age ago" }, DIM)
                 }
-                say(mut v, "s", note, color, ui.Font { tabular_digits: true, ..font(13.0, MEDIUM) })
+                v.col("n", ui.Box { w: .Hug, align: .End, gap: 2.0 }) { mut v =>
+                    say(mut v, "s", note, color, ui.Font { tabular_digits: true, ..font(13.0, MEDIUM) })
+                    if one.usage.fresh() > 0 { say(mut v, "u", "${notch.board.tokens(one.usage.fresh())} tokens", DIM, ui.Font { tabular_digits: true, ..font(13.0, REGULAR) }) }
+                }
             }
         }
     }

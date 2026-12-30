@@ -1,9 +1,9 @@
 namespace notch.hook.tests
 
 test "a Bash request carries its exact command" {
-    let e = notch.hook.parse("{\"session_id\":\"s\",\"cwd\":\"/w\",\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rm -rf a\\nls\",\"description\":\"tidy up\"},\"extra\":[1]}")?
+    let e = notch.hook.parse("{\"session_id\":\"s\",\"cwd\":\"/w\",\"transcript_path\":\"/l/s.jsonl\",\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rm -rf a\\nls\",\"description\":\"tidy up\"},\"extra\":[1]}")?
     assert e.detail == "rm -rf a\nls"
-    assert e.answerable && e.session == "s" && e.cwd == "/w"
+    assert e.answerable && e.session == "s" && e.cwd == "/w" && e.log == "/l/s.jsonl"
 }
 
 test "an edit reads as a change, and an unknown field shows everything" {

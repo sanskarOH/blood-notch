@@ -15,6 +15,7 @@ pub extern service Native {
     fn drag(@ptr path: [u8]) = "notch_drag"
     fn file(@ptr path: [u8], show: u32) = "notch_file"
     fn tidy(@ptr shelf: [u8]) = "notch_tidy"
+    fn usage(@ptr log: [u8]) = "notch_usage"
     fn prepare() = "notch_prepare"
     fn pace(speed: u32) = "notch_pace"
     fn terminal(mut out: [u8]) -> i32 = "notch_terminal"

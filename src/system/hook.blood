@@ -39,6 +39,7 @@ pub fn parse(json: [u8]) -> notch.board.Event fails { std.json.Bad } {
         kind, tool, detail, answerable
         session: c.str_or("session_id", "")?
         cwd: c.str_or("cwd", "")?
+        log: c.str_or("transcript_path", "")?
     }
 }
 

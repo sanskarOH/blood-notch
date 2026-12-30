@@ -14,9 +14,22 @@ pub struct Event {
     pub pid: u64 = 0
     pub tool: str = ""
     pub detail: str = ""
+    /// Where Claude Code keeps the session's log.
+    pub log: str = ""
     /// False when the request can only be answered in the terminal.
     pub answerable: bool = false
 }
+
+/// Tokens a session has used, with its subagents. `cached` is text sent again and read from the
+/// cache, which is most of a long session and costs far less, so `fresh` leaves it out.
+@derive(Copy, Eq, Show)
+pub struct Usage {
+    pub sent: u64 = 0
+    pub cached: u64 = 0
+    pub written: u64 = 0
+}
+
+pub fn Usage.fresh(u: Usage) -> u64 { u.sent + u.written }
 
 pub struct Session {
     pub id: str
@@ -30,6 +43,7 @@ pub struct Session {
     pub since: u64 = 0
     /// Finishes and questions are shown by its mark alone. Permission requests still open.
     pub muted: bool = false
+    pub usage: Usage = Usage {}
 }
 
 /// `id` is the helper's connection: closing it withdraws the request.
@@ -161,6 +175,19 @@ pub fn Board.apply(mut b: Board, e: Event, conn: i32, now: u64) {
         b.alert = if b.alert_failed { "$project stopped with an error$took" } else { "$project finished$took" }
         b.alert_until = now + ALERT_NS
     }
+}
+
+/// Applies a report from `usage.m`: the session, then its input, cache write, cache read and output tokens.
+pub fn Board.count_tokens(mut b: Board, report: str) {
+    let l = report.lines()
+    if l.len() != 5 { return }
+    let n = [std.num.parse_u64(l[k]) ?? 0 for k in 1..5u64]
+    if b.index(l[0]) is .Some(i) { b.sessions[i].usage = Usage { sent: n[0] + n[1], cached: n[2], written: n[3] } }
+}
+
+/// A count at a glance: `950`, `12k`, `1.3M`.
+pub fn tokens(n: u64) -> str {
+    if n < 1000 { "$n" } else if n < 999_500 { "${(n + 500) / 1000}k" } else { let t = (n + 50_000) / 100_000; "${t / 10}.${t % 10}M" }
 }
 
 /// The Terminal command that picks a session up again, or nothing for an id that is not plain.

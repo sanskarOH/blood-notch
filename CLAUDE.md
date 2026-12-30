@@ -65,8 +65,9 @@ native/                  Objective-C, one file per feature
   colour.m               the colour of the window in use
   calendar.m             meetings and battery; which links may open
   shelf.m                drops onto the notch, drags off it, saved copies
+  usage.m                adds up tokens from Claude Code's logs
   session.m              ends a session, finds a terminal, copies text
-  tests/native_tests.m   checks for calendar.m and shelf.m
+  tests/native_tests.m   checks for calendar.m, shelf.m and usage.m
 resources/               Info.plist and the fonts
 ```
 
@@ -82,6 +83,7 @@ Everything that happens outside reaches the app one way: a line of JSON on the s
 | `spotify` | `notch spotify` | 12 lines, read by `parse_track` |
 | `day` | `calendar.m` | Access, battery, then a tab-separated meeting per line, read by `day.parse` |
 | `colour` | `colour.m` | Red, green, blue on three lines |
+| `usage` | `usage.m` | Session, then input, cache write, cache read and output tokens, one a line |
 | `drag` | `shelf.m` | `in`, `out` or `done` |
 | `drop` | `shelf.m` | Shelf entries, one a line |
 
@@ -124,6 +126,7 @@ Changing one of these is a security or privacy change. Say so in the pull reques
 - **Touch only our own copies.** `notch_tidy` deletes only inside `dropped/`, and the user's files are never moved.
 - **End the right process.** `notch_end` checks the user, the terminal and the program before it signals.
 - **Screen pictures stay in memory.** `colour.m` keeps one colour.
+- **Only numbers leave a log.** `usage.m` reads whole conversations but passes on nothing but token counts.
 - **No shell code from data.** `process.start` passes arguments as they are. Text from outside must not go into an AppleScript string.
 
 ## Adding something
@@ -141,6 +144,7 @@ Changing one of these is a security or privacy change. Say so in the pull reques
 - Anything that moves makes Blood draw at up to 120 frames a second. `notch_pace` sets the speed: 120 for opening, fades and anything under the pointer, 60 for marks on the open panel, 24 for marks on the closed notch, where `lights.m` takes over at rest. A new animation started by something other than a click or the pointer must set `fast_until`, or it runs slowly.
 - `sh.frame()` loops again at once, without waiting for the screen. Asked for on every turn it takes a whole core, so use `sh.every` with `.Step` while something moves. Measure CPU after adding motion.
 - A window sits 30 points above the screen (`OVER`) to hide the glass's round top corners. `y = -30` is right.
+- Claude Code writes one reply on several log lines and repeats its token usage on each, so `usage.m` counts a reply once. The log is not a documented format and may change.
 - macOS thinks `.ts` files are video. Some apps rename them for that reason; the shelf passes on the right name.
 - Setting the position in Spotify also starts the song, so `seek` pauses it again.
 
