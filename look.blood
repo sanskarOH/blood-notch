@@ -261,7 +261,6 @@ fn draw_agents(s: State, accent: ui.Color, mut v: ui.View<Msg>) {
     }
     let row = v.style(ui.Style { radius: 13.0, corners: .Squircle, hover_bg: .Some(RAISED) })
     v.scroll("sessions", ui.Box { h: .Fixed(INNER_H) }) { mut v =>
-        v.on_input_masked(ui.InputMask.of(.Wheel)) { move _e => s.wheel.store(true, .Relaxed); .Pass }
         for i in 0..n {
             let one = s.board.sessions[i]
             v.row_ix(i, ui.Box { h: .Fixed(ROW_H), align: .Center, gap: 14.0, style: row, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
@@ -328,6 +327,30 @@ fn State.song_ms(s: State) -> u64 {
     std.num.min(s.track.at_ms + since, s.track.length_ms)
 }
 
+/// A bar to click or drag. The part that takes the pointer is taller than the part that shows.
+fn slider(s: State, mut v: ui.View<Msg>, key: str, w: f32, value: f32, bar: Bar) {
+    let held = s.drag is .Some((b, _)) && b == bar
+    let thick: f32 = if held { 6.0 } else { 4.0 }
+    let rail = v.style(ui.Style { bg: .Some(LIT), radius: thick / 2.0, clip_children: true })
+    let fill = v.style(ui.Style { bg: .Some(s.tint), radius: thick / 2.0 })
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(18.0), align: .Center }) { mut v =>
+        v.row("rail", ui.Box { w: .Fixed(w), h: .Fixed(thick), style: rail }) { mut v =>
+            v.rect("fill", ui.Box { w: .Fixed(w * std.num.clamp(value, 0.0, 1.0)), h: .Fixed(thick), style: fill })
+        }
+    }
+    // This attaches to the node just closed, so it comes after the row.
+    v.on_input_masked(ui.InputMask.pointer()) { move e =>
+        let to = std.num.clamp(e.x / e.rect.w, 0.0, 1.0)
+        match e.kind {
+            .Down { .. } => .Send(.Slide(bar, to))
+            .Move => if held { .Send(.Slide(bar, to)) } else { .Pass }
+            .Up { .. } => if held { .Send(.Drop(bar, to)) } else { .Pass }
+            .Cancel => if held { .Send(.LetGo) } else { .Pass }
+            _ => .Pass
+        }
+    }
+}
+
 fn draw_music(s: State, mut v: ui.View<Msg>) {
     if !s.track.running {
         draw_empty(mut v, "Nothing playing", "Play something in Spotify and it shows up here.")
@@ -342,14 +365,8 @@ fn draw_music(s: State, mut v: ui.View<Msg>) {
             v.rect("g1", ui.Box { h: .Fixed(5.0) })
             say(mut v, "artist", notch.board.clip(s.track.artist, 46), DIM, font(15.0, REGULAR))
             v.space()
-            let at = s.song_ms()
-            let done = if s.track.length_ms == 0 { 0.0 } else { at.to_f32() / s.track.length_ms.to_f32() }
-            let rail = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xFFFFFF, 0.09)), radius: 2.0, clip_children: true })
-            let fill = v.style(ui.Style { bg: .Some(s.tint), radius: 2.0 })
-            v.row("rail", ui.Box { h: .Fixed(4.0), style: rail }) { mut v =>
-                v.rect("fill", ui.Box { w: .Fixed(text_w * done), h: .Fixed(4.0), style: fill })
-            }
-            v.rect("g2", ui.Box { h: .Fixed(7.0) })
+            let at = if s.drag is .Some((.Song, to)) { (s.track.length_ms.to_f32() * to).to_u64() } else { s.song_ms() }
+            slider(s, mut v, "song", text_w, if s.track.length_ms == 0 { 0.0 } else { at.to_f32() / s.track.length_ms.to_f32() }, .Song)
             v.row("times", ui.Box {}) { mut v =>
                 let digits = ui.Font { tabular_digits: true, ..font(12.0, MEDIUM) }
                 say(mut v, "at", clock(at), DIM, digits)
@@ -357,10 +374,16 @@ fn draw_music(s: State, mut v: ui.View<Msg>) {
                 say(mut v, "of", clock(s.track.length_ms), DIM, digits)
             }
             v.rect("g3", ui.Box { h: .Fixed(4.0) })
-            v.row("controls", ui.Box { h: .Fixed(48.0), align: .Center, justify: .Center, gap: 14.0 }) { mut v =>
-                symbol(mut v, "prev", "Previous track", "backward.fill", 42.0, 18.0, TEXT, .Spotify("previous track"))
+            v.row("controls", ui.Box { h: .Fixed(48.0), align: .Center, gap: 8.0 }) { mut v =>
+                symbol(mut v, "shuffle", if s.track.shuffle { "Turn shuffle off" } else { "Turn shuffle on" }, "shuffle", 34.0, 14.0, if !s.track.can_shuffle { LIT } else if s.track.shuffle { s.tint } else { DIM }, if s.track.can_shuffle { .Spotify("set shuffling to ${!s.track.shuffle}") } else { .Background })
+                symbol(mut v, "prev", "Previous track", "backward.fill", 40.0, 18.0, TEXT, .Spotify("previous track"))
                 symbol(mut v, "play", if s.track.playing { "Pause" } else { "Play" }, if s.track.playing { "pause.fill" } else { "play.fill" }, 48.0, 26.0, TEXT, .Spotify("playpause"))
-                symbol(mut v, "next", "Next track", "forward.fill", 42.0, 18.0, TEXT, .Spotify("next track"))
+                symbol(mut v, "next", "Next track", "forward.fill", 40.0, 18.0, TEXT, .Spotify("next track"))
+                symbol(mut v, "repeat", if s.track.repeat { "Turn repeat off" } else { "Turn repeat on" }, "repeat", 34.0, 14.0, if !s.track.can_repeat { LIT } else if s.track.repeat { s.tint } else { DIM }, if s.track.can_repeat { .Spotify("set repeating to ${!s.track.repeat}") } else { .Background })
+                v.space()
+                let loud = if s.drag is .Some((.Volume, to)) { to } else { s.track.volume.to_f32() / 100.0 }
+                v.icon("speaker", if loud <= 0.0 { "speaker.slash.fill" } else { "speaker.wave.2.fill" }, ui.Size.new(20.0, 20.0), ui.IconSpec { pt_size: 12.0, tint: .Color(FAINT) })
+                slider(s, mut v, "volume", 80.0, loud, .Volume)
             }
         }
     }

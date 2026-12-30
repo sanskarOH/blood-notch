@@ -15,17 +15,21 @@ pub struct Track {
     pub shuffle: bool = false
     pub repeat: bool = false
     pub volume: u64 = 0
+    /// Spotify refuses these for some songs and accounts.
+    pub can_shuffle: bool = false
+    pub can_repeat: bool = false
 }
 
 /// One value per line, in the order `read_track` asks for them.
 pub fn parse_track(out: str) -> Track {
     let l = out.trim().lines()
-    if l.len() < 10 { return Track {} }
+    if l.len() < 12 { return Track {} }
     Track {
         running: true, playing: l[0] == "playing", title: l[1].clone(), artist: l[2].clone()
         art: l[3].clone(), album: l[4].clone()
         at_ms: std.num.parse_u64(l[5]) ?? 0, length_ms: std.num.parse_u64(l[6]) ?? 0
         shuffle: l[7] == "true", repeat: l[8] == "true", volume: std.num.parse_u64(l[9]) ?? 0
+        can_shuffle: l[10] == "true", can_repeat: l[11] == "true"
     }
 }
 
@@ -37,7 +41,7 @@ pub fn read_track() -> str needs { std.sys.Process } {
         "-e", "tell application \"Spotify\"",
         "-e", "if player state is stopped then return \"\"",
         "-e", "set t to current track",
-        "-e", "return (player state as text) & linefeed & (name of t) & linefeed & (artist of t) & linefeed & (artwork url of t) & linefeed & (album of t) & linefeed & ((round (player position * 1000)) as integer) & linefeed & (duration of t) & linefeed & shuffling & linefeed & repeating & linefeed & sound volume",
+        "-e", "return (player state as text) & linefeed & (name of t) & linefeed & (artist of t) & linefeed & (artwork url of t) & linefeed & (album of t) & linefeed & ((round (player position * 1000)) as integer) & linefeed & (duration of t) & linefeed & shuffling & linefeed & repeating & linefeed & sound volume & linefeed & shuffling enabled & linefeed & repeating enabled",
         "-e", "end tell",
     ]
     try { std.sys.Process.run_status(cmd)?.stdout } catch { std.sys.IoError { .. } => "" }
@@ -121,6 +125,17 @@ pub fn spotify(verb: str) needs { std.sys.Process } {
     start("/usr/bin/osascript", ["-e", "tell application \"Spotify\" to $verb"])
 }
 
+/// Moves within the song. Spotify starts playing when this is set, so a paused song is paused again.
+pub fn seek(ms: u64) needs { std.sys.Process } {
+    start("/usr/bin/osascript", [
+        "-e", "tell application \"Spotify\"",
+        "-e", "set was to player state",
+        "-e", "set player position to ${ms / 1000}",
+        "-e", "if was is paused then pause",
+        "-e", "end tell",
+    ])
+}
+
 /// Shows a folder in Finder. Anything that is not a plain path from the root is ignored.
 pub fn show_folder(path: str) needs { std.sys.Process } {
     if path.starts_with("/") { start("/usr/bin/open", ["-a", "Finder", path.clone()]) }
@@ -148,9 +163,9 @@ pub fn show_terminal(tty: str) needs { std.sys.Process } {
 }
 
 test "track output" {
-    let t = parse_track("playing\nLa femme d'argent\nAir\nhttps://i.scdn.co/image/x\nMoon Safari\n61500\n430000\ntrue\nfalse\n70\n")
+    let t = parse_track("playing\nLa femme d'argent\nAir\nhttps://i.scdn.co/image/x\nMoon Safari\n61500\n430000\ntrue\nfalse\n70\ntrue\nfalse\n")
     assert t.playing && t.title == "La femme d'argent" && t.artist == "Air" && t.art.ends_with("/x")
-    assert t.album == "Moon Safari" && t.at_ms == 61500 && t.length_ms == 430000 && t.shuffle && !t.repeat && t.volume == 70
+    assert t.album == "Moon Safari" && t.at_ms == 61500 && t.length_ms == 430000 && t.shuffle && !t.repeat && t.volume == 70 && t.can_shuffle && !t.can_repeat
     assert !parse_track("paused\nA\nB\n").running
     assert !parse_track("").running
 }

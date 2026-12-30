@@ -7,7 +7,11 @@ namespace notch
 @derive(Copy, Eq) enum Win { Notch }
 @derive(Copy, Eq) enum Tab { Agents, Music, Today }
 
+@derive(Copy, Eq) enum Bar { Song, Volume }
+
 enum Msg {
+    /// A bar being dragged, let go at a share of its width, or given up.
+    Slide(Bar, f32), Drop(Bar, f32), LetGo
     Connect, Read(i32), Tick
     Open(Tab), Allow(i32), Deny(i32), Show(str), Spotify(str), Quit
     /// The right-click menu of a session, and what is in it.
@@ -43,6 +47,8 @@ struct State {
     tint: ui.Color = ui.Color.srgb(230, 228, 224, 1.0)
     track_at: u64 = 0
     tab: Tab = .Agents
+    /// The bar being dragged and how far along it is.
+    drag: Option<(Bar, f32)> = .None
     /// The session whose menu is open, and whether End was clicked once.
     menu: str = ""
     ending: bool = false
@@ -53,8 +59,7 @@ struct State {
     glass: bool = false
     /// The strip is at rest, so the system draws its moving lights and the app can sleep.
     lit: bool = false
-    /// The list was scrolled since the loop last looked, and until when to draw at full speed.
-    wheel: Atomic<bool>
+    /// Until when to draw at full speed.
     fast_until: u64 = 0
     /// The window width last placed on the notch, and the one `shell` last asked for. See `shell`.
     settled: u32 = 0
@@ -239,7 +244,23 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { notch.hook.Na
         .Show(tty) => notch.mac.show_terminal(tty)
         .Spotify(verb) => {
             notch.mac.spotify(verb)
-            if verb == "playpause" { s.track.playing = !s.track.playing }
+            // Spotify announces a new song or a pause, but not these.
+            if verb == "playpause" { s.track.at_ms = s.song_ms(); s.track_at = s.now; s.track.playing = !s.track.playing }
+            if verb.starts_with("set shuffling") { s.track.shuffle = !s.track.shuffle }
+            if verb.starts_with("set repeating") { s.track.repeat = !s.track.repeat }
+        }
+        .Slide(bar, to) => s.drag = .Some((bar, to))
+        .LetGo => s.drag = .None
+        .Drop(bar, to) => {
+            s.drag = .None
+            if bar is .Song {
+                s.track.at_ms = (s.track.length_ms.to_f32() * to).to_u64()
+                s.track_at = s.now
+                notch.mac.seek(s.track.at_ms)
+            } else {
+                s.track.volume = (100.0 * to + 0.5).to_u64()
+                notch.mac.spotify("set sound volume to ${s.track.volume}")
+            }
         }
         .Quit => cmds.quit()
         .Open(tab) => s.tab = tab
@@ -285,12 +306,12 @@ fn app() -> u8 needs { std.sys.Host, ui.WindowHost, notch.hook.Native } fails { 
     r.set_fonts(move fonts)
     let s = State {
         board: notch.board.Board {}, track: notch.mac.Track {}, listener
-        conns: Map.new(), now: std.sys.Clock.now(), pointer: Atomic.new(false), asked: Atomic.new(0), exact: Atomic.new(false), wheel: Atomic.new(false)
+        conns: Map.new(), now: std.sys.Clock.now(), pointer: Atomic.new(false), asked: Atomic.new(0), exact: Atomic.new(false)
     }
     let watching = false
     while r.next(mut s, shell, draw, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {
         s.now = std.sys.Clock.now()
-        s.held = s.hover && !s.pointer.load(.Relaxed) && notch.hook.Native.over() != 0
+        s.held = s.hover && !s.pointer.load(.Relaxed) && (s.drag is .Some(_) || notch.hook.Native.over() != 0)
         if s.pointer.load(.Relaxed) || s.held { if s.entered == 0 { s.entered = s.now } } else { s.entered = 0 }
         let was = s.hover
         s.hover = s.entered > 0 && s.now >= s.entered + DWELL_NS
@@ -332,9 +353,8 @@ fn app() -> u8 needs { std.sys.Host, ui.WindowHost, notch.hook.Native } fails { 
         let rest = s.now >= s.moving_until && s.exact.load(.Relaxed) && !(s.view() is .Panel)
         s.lit = rest && s.moving_marks()
         notch.hook.Native.lights(s.lights())
-        if s.wheel.swap(false, .Relaxed) { s.fast_until = s.now + 2 * MOVE_NS }
         // The glass clears just after a move, so that counts as moving too.
-        let fast = s.now < s.moving_until + MOVE_NS || s.now < s.fast_until || s.arming()
+        let fast = s.now < s.moving_until + MOVE_NS || s.now < s.fast_until || s.drag is .Some(_) || s.arming()
         notch.hook.Native.pace(if fast { 1 } else { 0 })
     }
     let _ = try std.sys.Fs.remove(path)
