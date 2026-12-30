@@ -1,0 +1,43 @@
+/// Colours, sizes, fonts and motion. The body is pure black so it joins the camera housing. The window
+/// in use lends its colour to whatever is working; amber needs you, teal is done, coral failed.
+namespace notch
+
+const TEXT: ui.Color = ui.Color.from_rgb(0xF6F4F1, 1.0)
+
+// These lie over tinted glass, so they are shades of white rather than fixed greys.
+const DIM: ui.Color = ui.Color.from_rgb(0xFFFFFF, 0.5)
+
+const FAINT: ui.Color = ui.Color.from_rgb(0xFFFFFF, 0.2)
+const RAISED: ui.Color = ui.Color.from_rgb(0xFFFFFF, 0.045)
+const LIT: ui.Color = ui.Color.from_rgb(0xFFFFFF, 0.09)
+const AMBER: ui.Color = ui.Color.from_rgb(0xFFB656, 1.0)
+const TEAL: ui.Color = ui.Color.from_rgb(0x4FE3B8, 1.0)
+const CORAL: ui.Color = ui.Color.from_rgb(0xFF7272, 1.0)
+
+/// The curve that joins the body to the top of the screen, on each side.
+const SHOULDER: f32 = 10.0
+
+const PANEL_W: f32 = 640.0
+const PANEL_H: f32 = 264.0
+const PAD: f32 = 20.0
+const INNER_W: f32 = 600.0
+const INNER_H: f32 = 200.0
+const ROW_H: f32 = 50.0
+const GLYPHS: u64 = 4
+const REGULAR: u8 = 16
+const MEDIUM: u8 = 17
+const SEMIBOLD: u8 = 18
+const MONO: u8 = 19
+fn font(size: f32, face: u8) -> ui.Font { ui.Font.sized(size, face) }
+
+const MORPH: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.42, bounce: 0.14 }
+    exit: motion.Spring { duration: 0.32, bounce: 0.0 }
+}
+
+fn channel(x: f32) -> u8 { std.num.clamp(x, 0.0, 255.0).to_u8() }
+
+/// `hue` scaled and lifted: a small `by` gives a deep background, a large `add` a bright accent.
+fn shade(hue: [f32; 3], by: f32, add: f32, alpha: f32) -> ui.Color {
+    ui.Color.srgb(channel(hue[0] * by + add), channel(hue[1] * by + add), channel(hue[2] * by + add), alpha)
+}

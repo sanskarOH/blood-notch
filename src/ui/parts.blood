@@ -1,0 +1,134 @@
+/// Small pieces that more than one screen draws.
+namespace notch
+
+fn say(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color, f: ui.Font) {
+    let st = v.style(ui.Style { color: .Some(color), font: f })
+    v.text(key, text, st)
+}
+
+/// A button drawn as a symbol; `label` is what VoiceOver reads.
+fn symbol(mut v: ui.View<Msg>, key: str, label: str, name: str, box: f32, size: f32, color: ui.Color, move msg: Msg) {
+    let hit = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), font: font(1.0, REGULAR), radius: box / 3.0, corners: .Squircle, hover_bg: .Some(LIT), pressed_bg: .Some(RAISED) })
+    v.stack(key, ui.Box { w: .Fixed(box), h: .Fixed(box) }) { mut v =>
+        v.button_box("hit", label, .Fixed(box), .Fixed(box), hit, move msg)
+        v.icon("i", name, ui.Size.new(box, box), ui.IconSpec { pt_size: size, weight: 2, tint: .Color(color) })
+    }
+}
+
+/// A filled button with its label in the middle.
+fn pill(mut v: ui.View<Msg>, key: str, label: str, w: f32, bg: ui.Color, color: ui.Color, move msg: Msg) {
+    let st = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if bg == RAISED { LIT } else { bg }), color: .Some(color), font: ui.Font { align: .Center, ..font(13.0, SEMIBOLD) }, radius: 10.0, corners: .Squircle })
+    v.button_box(key, label, .Fixed(w), .Fixed(32.0), st, move msg)
+}
+
+/// A bar to click or drag. The part that takes the pointer is taller than the part that shows.
+fn slider(s: State, mut v: ui.View<Msg>, key: str, w: f32, value: f32, bar: Bar) {
+    let held = s.drag is .Some((b, _)) && b == bar
+    let thick: f32 = if held { 6.0 } else { 4.0 }
+    let rail = v.style(ui.Style { bg: .Some(LIT), radius: thick / 2.0, clip_children: true })
+    let fill = v.style(ui.Style { bg: .Some(s.tint), radius: thick / 2.0 })
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(18.0), align: .Center }) { mut v =>
+        v.row("rail", ui.Box { w: .Fixed(w), h: .Fixed(thick), style: rail }) { mut v =>
+            v.rect("fill", ui.Box { w: .Fixed(w * std.num.clamp(value, 0.0, 1.0)), h: .Fixed(thick), style: fill })
+        }
+    }
+    // This attaches to the node just closed, so it comes after the row.
+    v.on_input_masked(ui.InputMask.pointer()) { move e =>
+        let to = std.num.clamp(e.x / e.rect.w, 0.0, 1.0)
+        match e.kind {
+            .Down { .. } => .Send(.Slide(bar, to))
+            .Move => if held { .Send(.Slide(bar, to)) } else { .Pass }
+            .Up { .. } => if held { .Send(.Drop(bar, to)) } else { .Pass }
+            .Cancel => if held { .Send(.LetGo) } else { .Pass }
+            _ => .Pass
+        }
+    }
+}
+
+fn clock(ms: u64) -> str {
+    let s = ms / 1000
+    let rest = s % 60
+    if rest < 10 { "${s / 60}:0$rest" } else { "${s / 60}:$rest" }
+}
+
+/// A quiet line for a tab with nothing in it.
+fn draw_empty(mut v: ui.View<Msg>, title: str, hint: str) {
+    v.col("empty", ui.Box { h: .Fixed(INNER_H), justify: .Center, align: .Center, gap: 4.0 }) { mut v =>
+        say(mut v, "a", title, TEXT, font(17.0, SEMIBOLD))
+        say(mut v, "b", hint, DIM, font(13.5, REGULAR))
+    }
+}
+
+fn draw_art(s: State, mut v: ui.View<Msg>, size: f32, radius: f32) {
+    let st = v.style(ui.Style { radius, corners: .Squircle, clip_children: true, bg: .Some(LIT) })
+    v.stack("art", ui.Box { w: .Fixed(size), h: .Fixed(size), style: st }) { mut v =>
+        if s.art.is_none() {
+            v.icon("note", "music.note", ui.Size.new(size, size), ui.IconSpec { pt_size: size * 0.4, tint: .Color(DIM) })
+        } else {
+            v.image("cover", ui.Size.new(size, size), s.art)
+        }
+    }
+}
+
+const MENU_W: f32 = 212.0
+
+fn menu_card(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x1B1A1E, 1.0)), radius: 13.0, corners: .Squircle
+        border_w: 0.5, border: .Some(LIT), fade_enter: true
+    })
+}
+
+fn menu_item(mut v: ui.View<Msg>, key: str, label: str, symbol: str, color: ui.Color, move msg: Msg) {
+    let st = v.style(ui.Style { radius: 8.0, corners: .Squircle, hover_bg: .Some(LIT) })
+    v.row(key, ui.Box { h: .Fixed(30.0), align: .Center, gap: 10.0, style: st, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+        v.on_click(move msg)
+        v.icon("i", symbol, ui.Size.new(16.0, 16.0), ui.IconSpec { pt_size: 12.0, weight: 1, tint: .Color(color) })
+        say(mut v, "l", label, color, font(13.0, MEDIUM))
+    }
+}
+
+enum Glyph { Ready, Working, Waiting, Done, Failed }
+
+fn glyph_of(s: notch.board.Session) -> Glyph {
+    match s.status {
+        .Working => .Working
+        .Waiting => .Waiting
+        .Failed => .Failed
+        .Done => if s.asked_at == 0 { .Ready } else { .Done }
+    }
+}
+
+fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
+
+fn ink(width: f32, color: ui.Color) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { width, ink: color, caps: ui.CAP_ROUND }
+}
+
+/// Status as a shape as well as a colour, so it reads without telling the colours apart. When `lit`,
+/// the system draws the moving part.
+fn draw_glyph(mut v: ui.View<Msg>, key: str, g: Glyph, accent: ui.Color, lit: bool = false) {
+    v.canvas(key, ui.Size.new(14.0, 14.0)) { mut c, _ =>
+        let o = c.bounds
+        let mid = pt(o.x + 7.0, o.y + 7.0)
+        match g {
+            .Ready => c.arc(mid, 4.5, 0.0, motion.TAU, ink(1.5, DIM.with_alpha(0.7)))
+            .Working => {
+                c.arc(mid, 5.0, 0.0, motion.TAU, ink(1.8, accent.with_alpha(0.22)))
+                if !lit { c.arc(mid, 5.0, 0.0, 1.9, ui.canvas.StrokeStyle { drift: .Spin { rad_per_s: 4.5 }, ..ink(1.8, accent) }) }
+            }
+            .Waiting => {
+                c.arc(mid, 1.6, 0.0, motion.TAU, ink(3.4, AMBER))
+                if !lit { c.arc(mid, 5.8, 0.0, motion.TAU, ui.canvas.StrokeStyle { drift: .Breathe { period_ns: 1_400_000_000, low: 0.1 }, ..ink(1.4, AMBER) }) }
+            }
+            .Done => {
+                c.line(pt(o.x + 2.8, o.y + 7.6), pt(o.x + 5.8, o.y + 10.6), ink(1.9, TEAL))
+                c.line(pt(o.x + 5.8, o.y + 10.6), pt(o.x + 11.4, o.y + 4.2), ink(1.9, TEAL))
+            }
+            .Failed => {
+                c.line(pt(o.x + 3.6, o.y + 3.6), pt(o.x + 10.4, o.y + 10.4), ink(1.9, CORAL))
+                c.line(pt(o.x + 10.4, o.y + 3.6), pt(o.x + 3.6, o.y + 10.4), ink(1.9, CORAL))
+            }
+        }
+    }
+}

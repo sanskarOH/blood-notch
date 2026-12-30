@@ -1,0 +1,40 @@
+/// The Music tab.
+namespace notch
+
+fn draw_music(s: State, mut v: ui.View<Msg>) {
+    if !s.track.running {
+        draw_empty(mut v, "Nothing playing", "Play something in Spotify and it shows up here.")
+        return
+    }
+    let text_w: f32 = INNER_W - 184.0 - 26.0
+    v.row("song", ui.Box { h: .Fixed(INNER_H), gap: 26.0, align: .Start }) { mut v =>
+        draw_art(s, mut v, 184.0, 16.0)
+        v.col("side", ui.Box { w: .Fixed(text_w), h: .Fixed(184.0) }) { mut v =>
+            v.rect("top", ui.Box { h: .Fixed(8.0) })
+            say(mut v, "title", notch.board.clip(s.track.title, 30), TEXT, font(23.0, SEMIBOLD))
+            v.rect("g1", ui.Box { h: .Fixed(5.0) })
+            say(mut v, "artist", notch.board.clip(s.track.artist, 46), DIM, font(15.0, REGULAR))
+            v.space()
+            let at = if s.drag is .Some((.Song, to)) { (s.track.length_ms.to_f32() * to).to_u64() } else { s.song_ms() }
+            slider(s, mut v, "song", text_w, if s.track.length_ms == 0 { 0.0 } else { at.to_f32() / s.track.length_ms.to_f32() }, .Song)
+            v.row("times", ui.Box {}) { mut v =>
+                let digits = ui.Font { tabular_digits: true, ..font(12.0, MEDIUM) }
+                say(mut v, "at", clock(at), DIM, digits)
+                v.space()
+                say(mut v, "of", clock(s.track.length_ms), DIM, digits)
+            }
+            v.rect("g3", ui.Box { h: .Fixed(4.0) })
+            v.row("controls", ui.Box { h: .Fixed(48.0), align: .Center, gap: 8.0 }) { mut v =>
+                symbol(mut v, "shuffle", if s.track.shuffle { "Turn shuffle off" } else { "Turn shuffle on" }, "shuffle", 34.0, 14.0, if !s.track.can_shuffle { LIT } else if s.track.shuffle { s.tint } else { DIM }, if s.track.can_shuffle { .Spotify("set shuffling to ${!s.track.shuffle}") } else { .Background })
+                symbol(mut v, "prev", "Previous track", "backward.fill", 40.0, 18.0, TEXT, .Spotify("previous track"))
+                symbol(mut v, "play", if s.track.playing { "Pause" } else { "Play" }, if s.track.playing { "pause.fill" } else { "play.fill" }, 48.0, 26.0, TEXT, .Spotify("playpause"))
+                symbol(mut v, "next", "Next track", "forward.fill", 40.0, 18.0, TEXT, .Spotify("next track"))
+                symbol(mut v, "repeat", if s.track.repeat { "Turn repeat off" } else { "Turn repeat on" }, "repeat", 34.0, 14.0, if !s.track.can_repeat { LIT } else if s.track.repeat { s.tint } else { DIM }, if s.track.can_repeat { .Spotify("set repeating to ${!s.track.repeat}") } else { .Background })
+                v.space()
+                let loud = if s.drag is .Some((.Volume, to)) { to } else { s.track.volume.to_f32() / 100.0 }
+                v.icon("speaker", if loud <= 0.0 { "speaker.slash.fill" } else { "speaker.wave.2.fill" }, ui.Size.new(20.0, 20.0), ui.IconSpec { pt_size: 12.0, tint: .Color(FAINT) })
+                slider(s, mut v, "volume", 80.0, loud, .Volume)
+            }
+        }
+    }
+}

@@ -1,0 +1,11 @@
+/// Starting other programs.
+namespace notch.process
+
+/// Runs a program without waiting for it, so a permission prompt cannot freeze the notch.
+/// Every argument is passed on as it is; none is read as shell code.
+pub fn start(program: str, args: Vec<str>) needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", "\"$0\" \"$@\" </dev/null >/dev/null 2>&1 &", program.clone()]
+    for a in args { cmd.args.push(a.clone()) }
+    let _ = try std.sys.Process.run_status(cmd)
+}

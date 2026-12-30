@@ -1,0 +1,76 @@
+/// Reading a song's cover.
+namespace notch.picture
+
+pub struct Picture { pub w: u64, pub h: u64, pub rgba: Vec<u8> }
+
+/// An uncompressed 24 or 32 bit bitmap of at most 512 by 512, or `.None` for anything else.
+pub fn read_bmp(b: Vec<u8>) -> Option<Picture> {
+    if b.len() < 54 || b[0] != 'B' || b[1] != 'M' { return .None }
+    let start = le32(b, 10)
+    let w = le32(b, 18)
+    let rows = le32(b, 22)
+    // A negative height means the rows run top to bottom.
+    let down = rows > 0x7FFF_FFFF
+    let h = if down { 0x1_0000_0000 - rows } else { rows }
+    let px = b[28].to_u64() / 8
+    if w == 0 || h == 0 || w > 512 || h > 512 || (px != 3 && px != 4) { return .None }
+    let stride = (w * px + 3) / 4 * 4
+    if start + stride * h > b.len() { return .None }
+    let rgba = Vec.with_capacity(w * h * 4)
+    for y in 0..h {
+        let row = start + stride * (if down { y } else { h - 1 - y })
+        for x in 0..w {
+            let at = row + x * px
+            rgba.push(b[at + 2])
+            rgba.push(b[at + 1])
+            rgba.push(b[at])
+            rgba.push(255)
+        }
+    }
+    .Some(Picture { w, h, rgba })
+}
+
+/// A cover's strongest hue, bright enough to read on black. Grey covers give a near white.
+pub fn tint_of(p: Picture) -> (u8, u8, u8) {
+    let sum: [u64; 3] = [0, 0, 0]
+    let total: u64 = 0
+    let i: u64 = 0
+    while i + 3 < p.rgba.len() {
+        let c: [u64; 3] = [p.rgba[i].to_u64(), p.rgba[i + 1].to_u64(), p.rgba[i + 2].to_u64()]
+        let hi = std.num.max(std.num.max(c[0], c[1]), c[2])
+        let lo = std.num.min(std.num.min(c[0], c[1]), c[2])
+        let weight = (hi - lo) * (hi - lo) / 64 + 1
+        for k in 0..3u64 { sum[k] += c[k] * weight }
+        total += weight
+        i += 28
+    }
+    if total == 0 { return (230, 228, 224) }
+    let avg: [u64; 3] = [sum[0] / total, sum[1] / total, sum[2] / total]
+    let top = std.num.max(std.num.max(std.num.max(avg[0], avg[1]), avg[2]), 1)
+    ((avg[0] * 235 / top).to_u8(), (avg[1] * 235 / top).to_u8(), (avg[2] * 235 / top).to_u8())
+}
+
+fn le32(b: Vec<u8>, at: u64) -> u64 {
+    b[at].to_u64() + b[at + 1].to_u64() * 256 + b[at + 2].to_u64() * 65536 + b[at + 3].to_u64() * 16777216
+}
+
+test "bitmaps are read bottom up, and broken ones refused" {
+    let b = Vec.filled<u8>(62, 0)
+    b[0] = 'B'
+    b[1] = 'M'
+    b[10] = 54
+    b[18] = 1
+    b[22] = 2
+    b[28] = 24
+    b[54] = 1
+    b[55] = 2
+    b[56] = 3
+    b[58] = 7
+    let .Some(p) = read_bmp(b) else { assert false; return }
+    assert p.w == 1 && p.h == 2
+    assert p.rgba == [0, 0, 7, 255, 3, 2, 1, 255]
+    assert tint_of(Picture { w: 7, h: 1, rgba: Vec.filled<u8>(28, 40) }) == (235, 235, 235)
+    b[22] = 200
+    assert read_bmp(b) is .None
+    assert read_bmp([]) is .None
+}

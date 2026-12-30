@@ -1,0 +1,83 @@
+/// Spotify, through AppleScript.
+namespace notch.spotify
+
+/// Spotify's state; `running` is false when the app is closed.
+@derive(Eq, Show)
+pub struct Track {
+    pub running: bool = false
+    pub playing: bool = false
+    pub title: str = ""
+    pub artist: str = ""
+    pub art: str = ""
+    pub album: str = ""
+    pub at_ms: u64 = 0
+    pub length_ms: u64 = 0
+    pub shuffle: bool = false
+    pub repeat: bool = false
+    pub volume: u64 = 0
+    /// Spotify refuses these for some songs and accounts.
+    pub can_shuffle: bool = false
+    pub can_repeat: bool = false
+}
+
+/// One value per line, in the order `read_track` asks for them.
+pub fn parse_track(out: str) -> Track {
+    let l = out.trim().lines()
+    if l.len() < 12 { return Track {} }
+    Track {
+        running: true, playing: l[0] == "playing", title: l[1].clone(), artist: l[2].clone()
+        art: l[3].clone(), album: l[4].clone()
+        at_ms: std.num.parse_u64(l[5]) ?? 0, length_ms: std.num.parse_u64(l[6]) ?? 0
+        shuffle: l[7] == "true", repeat: l[8] == "true", volume: std.num.parse_u64(l[9]) ?? 0
+        can_shuffle: l[10] == "true", can_repeat: l[11] == "true"
+    }
+}
+
+/// The track as `parse_track` reads it, or nothing. Never launches Spotify.
+pub fn read_track() -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/osascript")
+    cmd.args = [
+        "-e", "if application \"Spotify\" is not running then return \"\"",
+        "-e", "tell application \"Spotify\"",
+        "-e", "if player state is stopped then return \"\"",
+        "-e", "set t to current track",
+        "-e", "return (player state as text) & linefeed & (name of t) & linefeed & (artist of t) & linefeed & (artwork url of t) & linefeed & (album of t) & linefeed & ((round (player position * 1000)) as integer) & linefeed & (duration of t) & linefeed & shuffling & linefeed & repeating & linefeed & sound volume & linefeed & shuffling enabled & linefeed & repeating enabled",
+        "-e", "end tell",
+    ]
+    try { std.sys.Process.run_status(cmd)?.stdout } catch { std.sys.IoError { .. } => "" }
+}
+
+/// `verb` is one of the fixed words the notch's own buttons send.
+pub fn tell(verb: str) needs { std.sys.Process } {
+    notch.process.start("/usr/bin/osascript", ["-e", "tell application \"Spotify\" to $verb"])
+}
+
+/// Moves within the song. Spotify starts playing when this is set, so a paused song is paused again.
+pub fn seek(ms: u64) needs { std.sys.Process } {
+    notch.process.start("/usr/bin/osascript", [
+        "-e", "tell application \"Spotify\"",
+        "-e", "set was to player state",
+        "-e", "set player position to ${ms / 1000}",
+        "-e", "if was is paused then pause",
+        "-e", "end tell",
+    ])
+}
+
+/// Saves the cover at `url` as a small bitmap at `path`. Only Spotify's own image host is asked.
+pub fn fetch_art(url: str, path: str) needs { std.sys.Process } {
+    if !url.starts_with("https://i.scdn.co/image/") { return }
+    let get = std.sys.command("/usr/bin/curl")
+    get.args = ["-fsS", "--proto", "=https", "--max-time", "8", "--max-filesize", "3000000", "-o", "$path.jpg", "--", url.clone()]
+    let _ = try std.sys.Process.run_status(get)
+    let small = std.sys.command("/usr/bin/sips")
+    small.args = ["-s", "format", "bmp", "-z", "360", "360", "$path.jpg", "--out", path.clone()]
+    let _ = try std.sys.Process.run_status(small)
+}
+
+test "track output" {
+    let t = parse_track("playing\nLa femme d'argent\nAir\nhttps://i.scdn.co/image/x\nMoon Safari\n61500\n430000\ntrue\nfalse\n70\ntrue\nfalse\n")
+    assert t.playing && t.title == "La femme d'argent" && t.artist == "Air" && t.art.ends_with("/x")
+    assert t.album == "Moon Safari" && t.at_ms == 61500 && t.length_ms == 430000 && t.shuffle && !t.repeat && t.volume == 70 && t.can_shuffle && !t.can_repeat
+    assert !parse_track("paused\nA\nB\n").running
+    assert !parse_track("").running
+}

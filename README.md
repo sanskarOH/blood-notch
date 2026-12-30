@@ -4,12 +4,14 @@ A Mac notch that shows your Claude Code sessions and lets you allow or deny thei
 
 ## Build and run
 
+You need macOS 15 or later (tested only on 26.4), Blood 0.0.26 and Apple's command line tools (`xcode-select --install`). It was made on a Mac with a camera notch.
+
 ```sh
 ./build.sh
 open build/Notch.app
 ```
 
-Hover over the notch to open it. The Agents tab lists sessions (click one to open its Terminal tab, or right-click for more, including End session) the Music tab shows and controls Spotify, and the Today tab lists the meetings left today, each with a Join button, next to a focus timer and the battery. Right-click a meeting to copy its link, write to the organiser, open it in Calendar or take it off this list. Two minutes before a meeting the notch opens with a Join button, which also pauses Spotify. Drag files, links, text or images onto the notch to keep them on the Shelf tab, and drag them out into any app: a chat, a web page, an address bar. This works from Finder, from editors such as VS Code, and from apps that make the file only when it is dropped. The shelf remembers where a file is; it never moves or deletes yours. Things with no file of their own, such as an image from a page, are saved in `~/.blood-notch/dropped` until you take them off the shelf. The open panel is glass, and its colours follow the window you are using.
+Hover over the notch to open it. The Agents tab lists sessions (click one to open its Terminal tab, or right-click for more, including End session), the Music tab shows and controls Spotify, and the Today tab lists the meetings left today, each with a Join button, next to a focus timer and the battery. Right-click a meeting to copy its link, write to the organiser, open it in Calendar or take it off this list. Two minutes before a meeting the notch opens with a Join button, which also pauses Spotify. Drag files, links, text or images onto the notch to keep them on the Shelf tab, and drag them out into any app: a chat, a web page, an address bar. This works from Finder, from editors such as VS Code, and from apps that make the file only when it is dropped. The shelf remembers where a file is; it never moves or deletes yours. Things with no file of their own, such as an image from a page, are saved in `~/.blood-notch/dropped` until you take them off the shelf. The open panel is glass, and its colours follow the window you are using.
 
 Meetings come from the Calendar app, so a Google calendar shows up once its account is added there. Notch asks for the calendar only when you click "Show my meetings", and never changes it. All-day events are left out.
 
@@ -72,19 +74,8 @@ What the work on speed changed, before the Today and Shelf tabs were added:
 
 These are single samples of 3 to 8 seconds, so small differences mean little. macOS's own screen drawing is not in the first table: it depends on whatever else is on screen, and moved between 7% and 25% during the run.
 
-## Code
+## Contributing
 
-| File | What it does |
-|---|---|
-| `board.blood` | Sessions, the request queue and alerts, with no I/O |
-| `hook.blood` | The helper Claude Code runs |
-| `mac.blood` | Terminal and Spotify |
-| `shelf.blood` | The things on the shelf |
-| `day.blood` | Meetings, countdowns and the battery |
-| `main.blood` | The window and the event loop |
-| `look.blood` | Everything that is drawn |
-| `native.m` | What macOS does for the app: events, resting animations, window colours, the calendar |
+[CLAUDE.md](CLAUDE.md) is the map of the code, for people and for AI agents: what each file does, how an event travels, and the rules that keep it safe. Run `./test.sh` after a change.
 
-The fonts, Hanken Grotesk and Geist Mono, are under the SIL Open Font License in `fonts/`.
-
-Run `blood test` after a change.
+The fonts, Hanken Grotesk and Geist Mono, are under the SIL Open Font License in `resources/fonts/`.

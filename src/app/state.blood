@@ -1,0 +1,111 @@
+/// Everything the running app remembers, and what follows from it. Nothing here does I/O.
+namespace notch
+
+const MOVE_NS: u64 = 520_000_000
+
+/// How long the notch stays open for a meeting about to start.
+const HEADS_NS: u64 = 30_000_000_000
+
+const DWELL_NS: u64 = 110_000_000
+@derive(Copy, Eq) enum Win { Notch }
+@derive(Copy, Eq) enum Tab { Agents, Music, Today, Shelf }
+@derive(Copy, Eq) enum Bar { Song, Volume }
+
+@derive(Copy)
+enum View { Idle, Alert, Request, Heads, Panel }
+
+struct State {
+    board: notch.board.Board
+    track: notch.spotify.Track
+    listener: i32
+    /// Open helper connections and what each has sent so far.
+    conns: Map<i32, std.bytes.Bytes>
+    now: u64
+    hover: bool = false
+    /// Written while drawing, read by the loop: the pointer is over the notch.
+    pointer: Atomic<bool>
+    /// Blood lost the pointer because what it was on went away, but it has not left the panel.
+    held: bool = false
+    screen: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 1512.0, h: 982.0 }
+    notch_x: f32 = 663.5
+    notch_w: f32 = 185.0
+    notch_h: f32 = 32.0
+    /// When the pointer arrived, so that crossing the notch on the way elsewhere does not open it.
+    entered: u64 = 0
+    /// The body's resting size, the one it is leaving, and when it will have arrived.
+    rest: ui.Size = ui.Size.new(185.0, 32.0)
+    from: ui.Size = ui.Size.new(185.0, 32.0)
+    moving_until: u64 = 0
+    art: ui.ImageId = ui.ImageId.none()
+    art_of: str = ""
+    tint: ui.Color = ui.Color.srgb(230, 228, 224, 1.0)
+    track_at: u64 = 0
+    tab: Tab = .Agents
+    day: notch.day.Day = notch.day.Day {}
+    day_at: u64 = 0
+    /// Meetings taken off the list. The calendar still has them.
+    hidden: Vec<str> = []
+    /// The meeting about to start that the notch opened for, and until when.
+    heads: str = ""
+    heads_until: u64 = 0
+    /// Set when that was closed by a click, so the panel stays shut until the pointer has left.
+    shut: bool = false
+    /// Meetings already announced.
+    warned: Vec<str> = []
+    /// What is on the shelf, and whether something is being dragged over the notch.
+    shelf: Vec<str> = []
+    dropping: bool = false
+    focus_until: u64 = 0
+    /// The bar being dragged and how far along it is.
+    drag: Option<(Bar, f32)> = .None
+    /// The session whose menu is open, and whether End was clicked once.
+    menu: str = ""
+    ending: bool = false
+    /// The colour of the window in use, which the palette follows.
+    hue: [f32; 3] = [160.0, 140.0, 255.0]
+    /// Whether the window is exactly the body, and whether the glass behind it is on.
+    exact: Atomic<bool>
+    glass: bool = false
+    /// The strip is at rest, so the system draws its moving lights and the app can sleep.
+    lit: bool = false
+    /// Until when to draw at full speed.
+    fast_until: u64 = 0
+    /// The window width last placed on the notch, and the one `shell` last asked for. See `shell`.
+    settled: u32 = 0
+    asked: Atomic<u32>
+}
+
+fn State.view(s: State) -> View {
+    if s.board.requests.len() > 0 { .Request }
+    else if s.now < s.heads_until { .Heads }
+    else if s.hover { .Panel }
+    else if s.now < s.board.alert_until { .Alert }
+    else { .Idle }
+}
+
+/// Whether the request on screen is still too new to allow.
+fn State.arming(s: State) -> bool {
+    s.board.requests.len() > 0 && !s.board.can_allow(s.board.requests[0].id, s.now)
+}
+
+fn State.moving_marks(s: State) -> bool { s.board.count(.Working) + s.board.count(.Waiting) > 0 }
+
+/// Seconds until the next meeting, in the ten minutes before it.
+fn State.soon(s: State) -> Option<u64> {
+    let gone = s.day_age()
+    for m in s.day.meetings {
+        if m.starts_in > gone && !s.hidden.contains(m.key) { return if m.starts_in - gone <= 601 { .Some(m.starts_in - gone) } else { .None } }
+    }
+    .None
+}
+
+/// Seconds since the calendar was read.
+fn State.day_age(s: State) -> u64 { (s.now - std.num.min(s.day_at, s.now)) / 1_000_000_000 }
+
+/// Where the song is now, carried forward from the last report.
+fn State.song_ms(s: State) -> u64 {
+    let since = if s.track.playing { (s.now - std.num.min(s.track_at, s.now)) / 1_000_000 } else { 0 }
+    std.num.min(s.track.at_ms + since, s.track.length_ms)
+}
+
+fn State.focus_left(s: State) -> u64 { (s.focus_until - std.num.min(s.now, s.focus_until)) / 1_000_000_000 }

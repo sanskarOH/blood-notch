@@ -1,0 +1,86 @@
+/// `notch hook`: run by Claude Code for each hook event. It tells the app what happened and, for a
+/// permission request, waits for the click. Any problem at all prints nothing, which leaves the
+/// decision to Claude Code's own prompt in the terminal.
+namespace notch.hook
+
+/// Longer than this and the notch does not offer Allow.
+const MAX_DETAIL: u64 = 16_000
+
+pub fn run() needs { notch.native.Native, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let input = std.sys.Stdio.read_all_bytes(std.u64.MAX)?
+    let e = parse(input.view_of())?
+    let name: [u8; 32] = [0; 32]
+    let pid = notch.native.Native.terminal(mut name)
+    if pid > 0 {
+        e.pid = pid.to_u64()
+        let n: u64 = 0
+        while n < 32 && name[n] != 0 { n += 1 }
+        e.tty = std.text.from_utf8_slice(name[0..n]) ?? ""
+    }
+    std.sys.Stdio.write_out(decision(send(e, e.answerable)?))?
+}
+
+/// The hook JSON as an `Event`, with everything the request would do in `detail`.
+pub fn parse(json: [u8]) -> notch.board.Event fails { std.json.Bad } {
+    let c = std.json.Cursor.new(json)
+    let kind = c.field("hook_event_name")?.as_str()?
+    let tool = c.str_or("tool_name", "")?
+    let detail = ""
+    // The two "after" events name the same work, so a request answered in the terminal can be matched.
+    if kind == "PermissionRequest" || kind == "PostToolUse" || kind == "PostToolUseFailure" {
+        if c.get_field("tool_input")? is .Some(input) {
+            detail = describe(tool, input)?
+        }
+    } else if kind == "UserPromptSubmit" { detail = notch.board.clip(c.str_or("prompt", "")?, 200) }
+    let answerable = kind == "PermissionRequest" && !detail.is_empty() && detail.len() <= MAX_DETAIL
+        && tool != "AskUserQuestion" && tool != "ExitPlanMode"
+    if detail.len() > MAX_DETAIL { detail = "" }
+    notch.board.Event {
+        kind, tool, detail, answerable
+        session: c.str_or("session_id", "")?
+        cwd: c.str_or("cwd", "")?
+    }
+}
+
+/// All of what a tool call would do. File edits read as a change; anything with a field this does
+/// not know is shown as it came, so nothing can hide.
+fn describe(tool: str, input: std.json.Cursor) -> str fails { std.json.Bad } {
+    if tool == "Bash" { return input.str_or("command", "")? }
+    let known = true
+    let fields = input
+    while fields.next_field()? is .Some(f) {
+        let k = f.key_str()?
+        if !(k == "file_path" || (tool == "Write" && k == "content")
+            || (tool == "Edit" && (k == "old_string" || k == "new_string" || k == "replace_all"))) { known = false }
+    }
+    if known && tool == "Write" {
+        return "${input.str_or("file_path", "")?}\n${prefixed("+ ", input.str_or("content", "")?)}"
+    }
+    if known && tool == "Edit" {
+        let all = if input.bool_or("replace_all", false)? { " (every match)" } else { "" }
+        return "${input.str_or("file_path", "")?}$all\n${prefixed("- ", input.str_or("old_string", "")?)}\n${prefixed("+ ", input.str_or("new_string", "")?)}"
+    }
+    std.text.from_utf8_slice(input.raw()?) ?? ""
+}
+
+fn prefixed(mark: str, text: str) -> str { "$mark${text.replace("\n", "\n$mark")}" }
+
+/// What Claude Code should read, or nothing when there was no clear answer.
+pub fn decision(reply: str) -> str {
+    let r = reply.trim()
+    if r == "allow" {
+        "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\"}}}\n"
+    } else if r == "deny" {
+        "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"deny\",\"message\":\"The user denied this from the notch.\"}}}\n"
+    } else { "" }
+}
+
+/// Sends `e` to the app and, when `wait`, returns its reply.
+pub fn send(e: notch.board.Event, wait: bool) -> str needs { std.sys.Env, std.sys.Unix, std.sys.Net } fails { std.sys.IoError, std.Malformed } {
+    let fd = std.sys.Unix.connect(notch.paths.socket())?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, "${std.json.encode(e)}\n")?
+    let rx = std.bytes.Bytes.new()
+    if wait { let _ = std.sys.Net.recv_upto(fd, mut rx, 64)? }
+    rx.to_str()?
+}

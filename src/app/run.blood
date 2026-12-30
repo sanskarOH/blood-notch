@@ -1,0 +1,135 @@
+/// Starting up, and the loop that runs after every event.
+namespace notch
+
+fn app() -> u8 needs { std.sys.Host, ui.WindowHost, notch.native.Native } fails { std.sys.IoError } {
+    let program = std.sys.Process.self_path()?
+    let dir = notch.paths.dir()
+    let path = notch.paths.socket()
+    let other: Option<i32> = try { std.os.into_raw(std.sys.Unix.connect(path)?) }
+    if other is .Some(fd) {
+        std.sys.Net.close_quiet(std.os.from_raw(fd))
+        std.sys.Stdio.eprintln("notch is already running")
+        return 1
+    }
+    if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 0o700)? }
+    let _ = try std.sys.Fs.remove(path)
+    let listener = std.os.into_raw(std.sys.Unix.listen_with_mode(path, 64, 0o600)?)
+    notch.native.Native.prepare()
+    let r = ui.app.Runner.open<Win, Msg>()
+    defer r.close()
+    r.set_fonts(fonts()?)
+    let s = State {
+        board: notch.board.Board {}, track: notch.spotify.Track {}, listener
+        conns: Map.new(), now: std.sys.Clock.now(), pointer: Atomic.new(false), asked: Atomic.new(0), exact: Atomic.new(false)
+    }
+    let gone: Option<str> = try std.sys.Fs.read_text(notch.paths.removed_meetings())
+    if gone is .Some(text) { s.hidden = [k.clone() for k in text.lines() if !k.is_empty()] }
+    let kept: Option<str> = try std.sys.Fs.read_text(notch.paths.shelf())
+    if kept is .Some(text) { s.shelf = [f.clone() for f in text.lines() if notch.shelf.is_entry(f)] }
+    let watching = false
+    while r.next(mut s, shell, draw, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {
+        s.now = std.sys.Clock.now()
+        s.follow_pointer(program)
+        s.check_meetings()
+        s.check_focus()
+        s.follow()
+        s.settled = s.asked.load(.Relaxed)
+        let cover = if s.track.art != s.art_of { load_art(s.track.art) } else { Option<notch.picture.Picture>.None }
+        let glass = s.wants_glass() && s.exact.load(.Relaxed)
+        let _ = r.with_window(.Notch) { mut w =>
+            if glass != s.glass {
+                w.set_glass(if glass { ui.GlassKnobs.glass(.Regular, 30.0) } else { ui.GlassKnobs.off() })
+                s.glass = glass
+            }
+            if s.track.art != s.art_of {
+                if !s.art.is_none() { w.release_image(s.art) }
+                s.art = if cover is .Some(p) { w.upload_image(p.rgba.view_of(), p.w, p.h) } else { ui.ImageId.none() }
+                s.art_of = s.track.art.clone()
+                let (r8, g8, b8) = if cover is .Some(p) { notch.picture.tint_of(p) } else { (230u8, 228u8, 224u8) }
+                s.tint = ui.Color.srgb(r8, g8, b8, 1.0)
+            }
+            if w.window_display() is .Some(m) {
+                if s.screen != m.frame_rect() { s.settled = 0 }
+                s.screen = m.frame_rect()
+                s.notch_x = s.screen.x + (s.screen.w - s.notch_w) / 2.0
+                if m.has_notch() {
+                    s.notch_w = s.screen.w - m.aux_top_left_w - m.aux_top_right_w
+                    s.notch_x = s.screen.x + m.aux_top_left_w
+                    // Insets are left, top, right, bottom.
+                    s.notch_h = std.simd.f32x4.lane(m.safe_insets, 1)
+                }
+            }
+        }
+        if !watching {
+            notch.native.Native.day(0)
+            notch.native.Native.watch("$path\0", "$program\0")
+            // Without the list there is no telling which saved copies are still wanted.
+            if kept is .Some(text) { notch.native.Native.tidy("$text\0") }
+            watching = true
+        }
+        s.settle()
+    }
+    let _ = try std.sys.Fs.remove(path)
+    0
+}
+
+/// Opens and closes the panel as the pointer comes and goes.
+fn State.follow_pointer(mut s: State, program: str) needs { notch.native.Native, std.sys.Process } {
+    s.held = (s.hover || s.dropping) && !s.pointer.load(.Relaxed) && (s.dropping || s.drag is .Some(_) || notch.native.Native.over() != 0)
+    if s.pointer.load(.Relaxed) || s.held { if s.entered == 0 { s.entered = s.now } } else { s.entered = 0 }
+    let was = s.hover
+    if !s.pointer.load(.Relaxed) && notch.native.Native.over() == 0 { s.shut = false }
+    s.hover = !s.shut && s.entered > 0 && s.now >= s.entered + DWELL_NS
+    // Seeking in Spotify sends no event, so the song is read again as the panel opens.
+    if s.hover && !was {
+        notch.process.start(program, ["spotify"])
+        if !(s.view() is .Heads) { notch.native.Native.day(0) }
+    }
+    if !s.hover { s.menu = "" }
+}
+
+/// Opens the notch two minutes before a meeting, once for each.
+fn State.check_meetings(mut s: State) {
+    // The meeting was cancelled or moved while the notch was open for it.
+    if s.heads_until > 0 && !s.day.meetings.view_of().any({ m => m.key == s.heads }) { s.heads_until = 0; s.shut = true }
+    let gone = s.day_age()
+    for m in s.day.meetings {
+        let near = m.starts_in > gone && m.starts_in - gone <= 121
+        if near && !s.hidden.contains(m.key) && !s.warned.contains(m.key) {
+            s.warned.push(m.key.clone())
+            s.heads = m.key.clone()
+            s.heads_until = s.now + HEADS_NS
+        }
+    }
+}
+
+/// Says when the focus timer runs out.
+fn State.check_focus(mut s: State) {
+    if s.focus_until > 0 && s.now >= s.focus_until {
+        s.focus_until = 0
+        s.board.alert = "Focus time is up"
+        s.board.alert_tty = ""
+        s.board.alert_failed = false
+        s.board.alert_until = s.now + notch.board.ALERT_NS
+    }
+}
+
+/// Hands what still moves to the system, and slows drawing when nothing needs the full speed.
+fn State.settle(mut s: State) needs { notch.native.Native } {
+    let rest = s.now >= s.moving_until && s.exact.load(.Relaxed) && !(s.view() is .Panel)
+    s.lit = rest && s.moving_marks()
+    notch.native.Native.lights(s.lights())
+    // The glass clears just after a move, so that counts as moving too.
+    let fast = s.now < s.moving_until + MOVE_NS || s.now < s.fast_until || s.drag is .Some(_) || s.arming()
+    notch.native.Native.pace(if fast { 1 } else { 0 })
+}
+
+fn fonts() -> ui.app.FontSet needs { std.sys.Process } fails { std.sys.IoError } {
+    let own = std.path.parent(std.path.parent(std.sys.Process.self_path()?) ?? "") ?? ""
+    let all = ui.app.FontSet.new()
+    all.add(REGULAR, "$own/Resources/fonts/HankenGrotesk-400.ttf")
+    all.add(MEDIUM, "$own/Resources/fonts/HankenGrotesk-500.ttf")
+    all.add(SEMIBOLD, "$own/Resources/fonts/HankenGrotesk-600.ttf")
+    all.add(MONO, "$own/Resources/fonts/GeistMono-400.ttf")
+    all
+}

@@ -1,0 +1,96 @@
+/// How big the notch is, where its window goes, and what the system animates while it rests.
+namespace notch
+
+/// Blood refuses to move a window that reaches less than 24 points below the menu bar.
+const MOVABLE_H: f32 = 64.0
+
+/// How far the window reaches above the screen, which hides the rounded top corners of the glass.
+const OVER: f32 = 30.0
+
+/// How far the closed notch reaches past the camera on each side: enough for its marks.
+fn State.wing(s: State) -> f32 {
+    let n = std.num.min(s.board.sessions.len(), GLYPHS)
+    if n == 0 && !s.track.playing && s.focus_until == 0 && s.soon() is .None { return 0.0 }
+    let more: f32 = if s.board.sessions.len() > GLYPHS { 24.0 } else { 0.0 }
+    std.num.max(28.0 + n.to_f32() * 22.0 + more, if s.soon() is .Some(_) { 104.0 } else if s.focus_until > 0 { 88.0 } else { 64.0 })
+}
+
+/// The size of the black body at rest.
+fn State.size(s: State) -> ui.Size {
+    let closed = ui.Size.new(s.notch_w + 2.0 * s.wing(), s.notch_h + if s.wing() > 0.0 { 6.0 } else { 0.0 })
+    match s.view() {
+        .Idle => closed
+        .Alert => ui.Size.new(std.num.max(closed.w, 440.0), s.notch_h + 52.0)
+        .Heads => ui.Size.new(480.0, s.notch_h + 70.0)
+        .Request => ui.Size.new(PANEL_W, s.notch_h + 12.0 + request_height(s.board.requests[0]))
+        .Panel => ui.Size.new(PANEL_W, PANEL_H)
+    }
+}
+
+/// The window: the body and its shoulders and, while the body moves, room for both of its sizes.
+fn State.window(s: State) -> ui.Size {
+    let t = s.size()
+    let moving = s.now < s.moving_until
+    ui.Size.new(
+        (if moving { std.num.max(t.w, s.from.w) + 24.0 } else { t.w }) + if moving || s.view() is .Idle { 2.0 * SHOULDER } else { 0.0 }
+        (if moving { std.num.max(t.h, s.from.h) + 12.0 } else { t.h })
+    )
+}
+
+/// Glass covers the whole window, so it waits until the window fits the body.
+fn State.wants_glass(s: State) -> bool { !(s.view() is .Idle) && s.now >= s.moving_until }
+
+/// Starts a move when the resting size has changed since the last look.
+fn State.follow(mut s: State) {
+    let t = s.size()
+    if t == s.rest { return }
+    let moving = s.now < s.moving_until
+    s.from = if moving { ui.Size.new(std.num.max(s.from.w, s.rest.w), std.num.max(s.from.h, s.rest.h)) } else { s.rest }
+    s.rest = t
+    s.moving_until = s.now + MOVE_NS
+}
+
+/// What the system should animate, laid out as `notch_lights` reads it.
+fn State.lights(s: State) -> [f32; 15] {
+    let v: [f32; 15] = [0.0; 15]
+    if !s.lit { return v }
+    let win = s.window()
+    v[0] = (win.w - s.rest.w) / 2.0
+    v[1] = OVER
+    v[2] = s.rest.w
+    v[3] = s.rest.h
+    v[4] = OVER + (s.notch_h + 6.0) / 2.0
+    for k in 0..3u64 { v[5 + k] = (s.hue[k] * 0.84 + 40.0) / 255.0 }
+    if s.view() is .Idle { v[8] = if s.board.count(.Waiting) > 0 { 2.0 } else { 1.0 } }
+    for i in 0..std.num.min(s.board.sessions.len(), GLYPHS) {
+        v[9 + i] = match s.board.sessions[i].status { .Working => 1.0, .Waiting => 2.0, .Done => 0.0, .Failed => 0.0 }
+    }
+    v
+}
+
+fn shell(s: State, mut sh: ui.app.Shell<Win, Msg>) {
+    let size = s.window()
+    // Resizing keeps the top edge, so a strip too short to move is placed tall and then shortened.
+    // `draw` leaves the extra height transparent.
+    let h = if s.settled == size.w.to_u32() { size.h } else { std.num.max(size.h, MOVABLE_H) }
+    s.asked.store(size.w.to_u32(), .Relaxed)
+    s.exact.store(s.now >= s.moving_until, .Relaxed)
+    if s.held || s.settled != size.w.to_u32() || s.now < s.moving_until || s.arming() || s.wants_glass() != s.glass || s.moving_marks() && !s.lit && !(s.view() is .Panel) || s.entered > 0 && !s.hover { sh.frame() }
+    sh.window_with(.Notch, "Notch", ui.app.WindowSpec {
+        kind: .OverlayHud {
+            // Any lower and the menu bar takes the pointer, so hovering the strip does nothing.
+            level: .PopUp
+            size: ui.Size.new(size.w, h + OVER)
+            origin: .Some(ui.app.Point {
+                x: s.notch_x + (s.notch_w - size.w) / 2.0
+                y: s.screen.y + s.screen.h - h
+            })
+        }
+    })
+    // Ages and an alert's end need the time; otherwise only closed sessions are looked for.
+    let v = s.view()
+    if v is .Panel || v is .Alert || v is .Heads { sh.every("second", std.time.millis(1000), .Tick) }
+    else if s.board.sessions.len() > 0 || s.focus_until > 0 || s.soon() is .Some(_) { sh.every("slow", std.time.millis(5000), .Tick) }
+    sh.fd(s.listener, .Connect)
+    for fd in s.conns.keys_view() { sh.fd(fd, .Read(fd)) }
+}

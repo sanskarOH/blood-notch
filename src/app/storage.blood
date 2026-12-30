@@ -1,0 +1,23 @@
+/// What is kept on disk between runs. The files are listed in `notch.paths`.
+namespace notch
+
+/// Saves the shelf and returns what was saved.
+fn State.save_shelf(s: State) -> str needs { std.sys.Fs, std.sys.Env } {
+    let text = ""
+    for f in s.shelf { text = "$text$f\n" }
+    let _ = try std.sys.Fs.write_atomic(notch.paths.shelf(), std.bytes.of_str(text).view_of())
+    text
+}
+
+fn State.save_hidden(s: State) needs { std.sys.Fs, std.sys.Env } {
+    let text = ""
+    for k in s.hidden { text = "$text$k\n" }
+    let _ = try std.sys.Fs.write_atomic(notch.paths.removed_meetings(), std.bytes.of_str(text).view_of())
+}
+
+/// The cover the watcher saved, if there is one for this track.
+fn load_art(art: str) -> Option<notch.picture.Picture> needs { std.sys.Env, std.sys.Fs } {
+    if art.is_empty() { return .None }
+    let bytes: Option<Vec<u8>> = try std.sys.Fs.read(notch.paths.cover())
+    if bytes is .Some(b) { notch.picture.read_bmp(b) } else { .None }
+}

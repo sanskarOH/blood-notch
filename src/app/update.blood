@@ -1,0 +1,95 @@
+/// Every message a click or an event can send, and what each one does.
+namespace notch
+
+enum Msg {
+    /// A bar being dragged, let go at a share of its width, or given up.
+    Slide(Bar, f32), Drop(Bar, f32), LetGo
+    Connect, Read(i32), Tick
+    Open(Tab), Allow(i32), Deny(i32), Show(str), Spotify(str), Quit
+    /// Asks for the calendar, joins a meeting, and starts a focus timer in minutes, where 0 stops it.
+    Calendar, Join(str), Focus(u64)
+    /// Shows a meeting in Calendar, drafts a mail about it, and takes it off the list or brings all back.
+    Page(str), Mail(str, str), Hide(str), Unhide, Dismiss
+    /// Opens a file on the shelf, shows it in Finder, starts dragging it out, and takes one or all off.
+    OpenFile(str), Reveal(str), DragOut(str), Unshelf(str), ClearShelf
+    /// The right-click menu of a session, and what is in it.
+    Menu(str), Folder(str), Copy(str), Mute(str), End(str)
+    /// A click on empty notch: nothing to do.
+    Background
+}
+
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { notch.native.Native, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env } {
+    s.now = std.sys.Clock.now()
+    match move msg {
+        .Connect => {
+            let l = std.os.from_raw(s.listener)
+            let got: Option<i32> = try { std.os.into_raw(std.sys.Unix.accept(l)?) }
+            let _ = std.os.into_raw(move l)
+            if got is .Some(fd) { s.conns.insert(fd, std.bytes.Bytes.new()) }
+            return
+        }
+        .Read(fd) => { s.read(fd); return }
+        .Tick => { s.prune(); return }
+        .Allow(fd) => if s.board.can_allow(fd, s.now) { s.answer(fd, "allow") }
+        .Deny(fd) => s.answer(fd, "deny")
+        .Show(tty) => notch.terminal.show(tty)
+        .Spotify(verb) => {
+            notch.spotify.tell(verb)
+            // Spotify announces a new song or a pause, but not these.
+            if verb == "playpause" { s.track.at_ms = s.song_ms(); s.track_at = s.now; s.track.playing = !s.track.playing }
+            if verb.starts_with("set shuffling") { s.track.shuffle = !s.track.shuffle }
+            if verb.starts_with("set repeating") { s.track.repeat = !s.track.repeat }
+        }
+        .Slide(bar, to) => s.drag = .Some((bar, to))
+        .LetGo => s.drag = .None
+        .Drop(bar, to) => {
+            s.drag = .None
+            if bar is .Song {
+                s.track.at_ms = (s.track.length_ms.to_f32() * to).to_u64()
+                s.track_at = s.now
+                notch.spotify.seek(s.track.at_ms)
+            } else {
+                s.track.volume = (100.0 * to + 0.5).to_u64()
+                notch.spotify.tell("set sound volume to ${s.track.volume}")
+            }
+        }
+        .Calendar => notch.native.Native.day(1)
+        .Join(link) => {
+            notch.native.Native.join("$link\0")
+            if s.view() is .Heads { s.heads_until = 0; s.shut = true }
+            if s.track.playing { notch.spotify.tell("pause") }
+        }
+        .Dismiss => { s.heads_until = 0; s.shut = true }
+        .Page(link) => notch.native.Native.page("$link\0")
+        .Mail(to, about) => notch.native.Native.mail("$to\0", "$about\0")
+        .Hide(key) => {
+            // Yesterday's keys are dropped here, so the file stays small.
+            let keep: Vec<str> = [m.key.clone() for m in s.day.meetings if m.key == key || s.hidden.contains(m.key)]
+            s.hidden = keep
+            s.save_hidden()
+        }
+        .OpenFile(path) => notch.native.Native.file("$path\0", 0)
+        .Reveal(path) => notch.native.Native.file("$path\0", 1)
+        .DragOut(path) => notch.native.Native.drag("$path\0")
+        .Unshelf(path) => { s.shelf = [f.clone() for f in s.shelf if f != path]; notch.native.Native.tidy("${s.save_shelf()}\0") }
+        .ClearShelf => { s.shelf = []; notch.native.Native.tidy("${s.save_shelf()}\0") }
+        .Unhide => { s.hidden = []; s.save_hidden() }
+        .Focus(minutes) => s.focus_until = if minutes == 0 { 0 } else { s.now + minutes * 60_000_000_000 }
+        .Quit => cmds.quit()
+        .Open(tab) => s.tab = tab
+        .Background => {}
+        .Menu(id) => { s.menu = id; s.ending = false; return }
+        .Folder(cwd) => notch.terminal.show_folder(cwd)
+        .Copy(text) => notch.native.Native.copy("$text\0")
+        .Mute(id) => if s.board.index(id) is .Some(i) { s.board.sessions[i].muted = !s.board.sessions[i].muted }
+        .End(id) => {
+            if !s.ending { s.ending = true; return }
+            if s.board.index(id) is .Some(i) {
+                let _ = notch.native.Native.end(s.board.sessions[i].pid.to_i32(), "${s.board.sessions[i].tty}\0")
+            }
+        }
+    }
+    // Any click but the ones above is done with the menu.
+    s.menu = ""
+    s.ending = false
+}

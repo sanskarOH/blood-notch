@@ -1,0 +1,94 @@
+// Checks the rules that decide what may be opened, kept or deleted. Run by `test.sh`.
+// The files are included, not linked, so their static functions can be called.
+#import "../calendar.m"
+#import "../shelf.m"
+
+// The rest of the app, which these checks do not reach.
+NSString *notch_socket;
+void notch_tell(NSString *kind, NSString *detail) {}
+NSWindow *notch_window(void) { return nil; }
+
+static int g_run, g_bad;
+#define CHECK(x) do { g_run++; if (!(x)) { g_bad++; printf("WRONG line %d: %s\n", __LINE__, #x); } } while (0)
+
+static void meeting_links(void) {
+    for (NSString *ok in @[@"https://meet.google.com/abc-defg-hij", @"https://us02web.zoom.us/j/1?pwd=x", @"https://teams.microsoft.com/l/meetup-join/1"])
+        CHECK(meeting_link(ok));
+    for (NSString *no in @[@"http://meet.google.com/abc", @"https://evil.com/meet.google.com", @"https://meet.google.com.evil.com/a", @"https://evilzoom.us/j/1",
+                           @"https://zoom.us@evil.com/", @"zoommtg://zoom.us/join", @"file:///etc/passwd", @""])
+        CHECK(!meeting_link(no));
+    EKEvent *e = [EKEvent eventWithEventStore:[EKEventStore new]];
+    e.notes = @"Agenda https://docs.google.com/d/1\nJoin: https://meet.google.com/abc-defg-hij now";
+    CHECK([link_in(e) isEqualToString:@"https://meet.google.com/abc-defg-hij"]);
+}
+
+static void mail_addresses(void) {
+    for (NSString *ok in @[@"priya@example.com", @"a.b+c@x-y.co.in"]) CHECK(mail_link(ok, @"x"));
+    for (NSString *no in @[@"a@b.co?cc=evil@x.co", @"a@b.co,z@y.co", @"a@b.co\nBcc: x@y.z", @"", @"no"]) CHECK(!mail_link(no, @"x"));
+}
+
+static NSData *drag_data(NSArray<NSString *> *strings) {
+    NSMutableData *d = [NSMutableData new];
+    uint32_t zero = 0, pairs = (uint32_t)strings.count / 2;
+    [d appendBytes:&zero length:4];
+    [d appendBytes:&pairs length:4];
+    for (NSString *s in strings) {
+        uint32_t n = (uint32_t)s.length;
+        [d appendBytes:&n length:4];
+        [d appendData:[s dataUsingEncoding:NSUTF16LittleEndianStringEncoding]];
+        while (d.length % 4) [d appendBytes:&zero length:1];
+    }
+    return d;
+}
+
+static void drops(NSString *dir) {
+    NSString *file = [dir stringByAppendingString:@"/é a.ts"], *folder = [dir stringByAppendingString:@"/folder"];
+    [@"x" writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
+    CHECK([path_entry(folder) hasSuffix:@"/folder/"]);
+    CHECK(paths_in([NSString stringWithFormat:@"%@\n%@", file, folder]).count == 2);
+    CHECK(paths_in([NSURL fileURLWithPath:file].absoluteString).count == 1);
+    CHECK(paths_in([file stringByAppendingString:@"\nhello"]).count == 0);
+    CHECK(link_entry(@" https://example.com/a?b=1 "));
+    for (NSString *no in @[@"javascript:alert(1)", @"file:///etc/passwd", @"https://a b", @"hello"]) CHECK(!link_entry(no));
+
+    NSString *json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:@[file, @"/not/there"] options:0 error:nil] encoding:NSUTF8StringEncoding];
+    NSData *good = drag_data(@[@"odd", @"abc", @"codefiles", json, @"z", @"1"]);
+    CHECK([editor_files(good) isEqual:@[file]]);
+    CHECK(editor_files(nil).count == 0);
+    // Any app can write this data, so damaged data must not crash. The sanitizers watch this part.
+    for (NSUInteger n = 0; n < good.length; n++) editor_files([good subdataWithRange:NSMakeRange(0, n)]);
+    srand(1);
+    for (int i = 0; i < 50000; i++) @autoreleasepool {
+        NSMutableData *hurt = [good mutableCopy];
+        for (int k = 0; k < 2; k++) ((uint8_t *)hurt.mutableBytes)[rand() % hurt.length] = (uint8_t)rand();
+        editor_files(hurt);
+    }
+
+    // Tidying removes only saved copies that are old and off the shelf.
+    NSFileManager *fm = NSFileManager.defaultManager;
+    notch_socket = [dir stringByAppendingString:@"/notch.sock"];
+    NSString *kept = save([NSData data], @"Image.png"), *gone = save([NSData data], @"Image.png");
+    CHECK(kept && gone && ![kept isEqual:gone]);
+    notch_tidy("");
+    CHECK([fm fileExistsAtPath:gone]);
+    for (NSString *s in @[kept, gone])
+        [[NSURL fileURLWithPath:s.stringByDeletingLastPathComponent] setResourceValue:[NSDate dateWithTimeIntervalSinceNow:-900] forKey:NSURLCreationDateKey error:nil];
+    notch_tidy(kept.UTF8String);
+    CHECK([fm fileExistsAtPath:kept]);
+    CHECK(![fm fileExistsAtPath:gone]);
+    CHECK([fm fileExistsAtPath:file]);
+}
+
+int main(void) {
+    @autoreleasepool {
+        NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"notch-tests-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+        [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+        meeting_links();
+        mail_addresses();
+        drops(dir);
+        [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
+        printf("native: %d of %d checks passed\n", g_run - g_bad, g_run);
+        return g_bad != 0;
+    }
+}

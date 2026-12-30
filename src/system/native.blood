@@ -1,0 +1,21 @@
+/// The parts written in Objective-C, in `native/`. Text goes over with a zero byte at its end.
+namespace notch.native
+
+/// See `native.m`.
+pub extern service Native {
+    fn watch(@ptr socket: [u8], @ptr program: [u8]) = "notch_watch"
+    fn lights(v: [f32]) = "notch_lights"
+    fn copy(@ptr text: [u8]) = "notch_copy"
+    fn end(pid: i32, @ptr tty: [u8]) -> i32 = "notch_end"
+    fn over() -> i32 = "notch_over"
+    fn day(ask: u32) = "notch_day"
+    fn join(@ptr link: [u8]) = "notch_join"
+    fn page(@ptr link: [u8]) = "notch_page"
+    fn mail(@ptr to: [u8], @ptr about: [u8]) = "notch_mail"
+    fn drag(@ptr path: [u8]) = "notch_drag"
+    fn file(@ptr path: [u8], show: u32) = "notch_file"
+    fn tidy(@ptr shelf: [u8]) = "notch_tidy"
+    fn prepare() = "notch_prepare"
+    fn pace(fast: u32) = "notch_pace"
+    fn terminal(mut out: [u8]) -> i32 = "notch_terminal"
+}

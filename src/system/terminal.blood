@@ -1,0 +1,28 @@
+/// Terminal and Finder.
+namespace notch.terminal
+
+/// Brings the Terminal tab that runs on `tty` to the front.
+pub fn show(tty: str) needs { std.sys.Process } {
+    notch.process.start("/usr/bin/osascript", [
+        "-e", "on run argv",
+        "-e", "tell application \"Terminal\"",
+        "-e", "repeat with w in windows",
+        "-e", "repeat with t in tabs of w",
+        "-e", "if tty of t is (item 1 of argv) then",
+        "-e", "set selected of t to true",
+        "-e", "set index of w to 1",
+        "-e", "activate",
+        "-e", "return",
+        "-e", "end if",
+        "-e", "end repeat",
+        "-e", "end repeat",
+        "-e", "end tell",
+        "-e", "end run",
+        "/dev/$tty",
+    ])
+}
+
+/// Shows a folder in Finder. Anything that is not a plain path from the root is ignored.
+pub fn show_folder(path: str) needs { std.sys.Process } {
+    if path.starts_with("/") { notch.process.start("/usr/bin/open", ["-a", "Finder", path.clone()]) }
+}

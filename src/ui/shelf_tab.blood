@@ -1,0 +1,47 @@
+/// The Shelf tab and the menu of what is on it.
+namespace notch
+
+const TILE_W: f32 = 112.0
+const TILE_H: f32 = 92.0
+const TILES: u64 = 5
+
+fn draw_shelf(s: State, accent: ui.Color, mut v: ui.View<Msg>) {
+    let n = s.shelf.len()
+    if n == 0 {
+        draw_empty(mut v, if s.dropping { "Drop to keep it here" } else { "Your shelf is empty" }, "Drag files, links, text or images onto the notch, then drag them out anywhere.")
+        return
+    }
+    let tile = v.style(ui.Style { radius: 13.0, corners: .Squircle, hover_bg: .Some(RAISED) })
+    let picked = v.style(ui.Style { radius: 13.0, corners: .Squircle, bg: .Some(RAISED) })
+    v.scroll("files", ui.Box { h: .Fixed(INNER_H) }) { mut v =>
+        for r in 0..(n + TILES - 1) / TILES {
+            v.row_ix(r, ui.Box { h: .Fixed(TILE_H + 6.0), gap: 10.0 }) { mut v =>
+                for i in r * TILES..std.num.min((r + 1) * TILES, n) {
+                    let path = s.shelf[i]
+                    v.col("f$i", ui.Box { w: .Fixed(TILE_W), h: .Fixed(TILE_H), align: .Center, justify: .Center, gap: 8.0, style: if path == s.menu { picked } else { tile } }) { mut v =>
+                        v.on_click(if notch.shelf.is_text(path) { .Copy(notch.shelf.plain(path)) } else { .OpenFile(path.clone()) })
+                        v.on_right_click(.Menu(path.clone()))
+                        v.on_drag { e => if e.kind is .Start { .Some(.DragOut(path.clone())) } else { .None } }
+                        v.icon("i", notch.shelf.symbol_of(path), ui.Size.new(40.0, 40.0), ui.IconSpec { pt_size: 28.0, tint: .Color(accent) })
+                        say(mut v, "n", notch.board.clip(notch.shelf.name_of(path), 15), TEXT, font(12.5, MEDIUM))
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_file_menu(path: str, mut v: ui.View<Msg>) {
+    v.row("over", ui.Box { w: .Fixed(INNER_W), h: .Fixed(INNER_H), justify: .End }) { mut v =>
+        let card = menu_card(mut v)
+        v.col("menu", ui.Box { w: .Fixed(MENU_W), h: .Hug, style: card, pad: ui.Insets.all(5.0) }) { mut v =>
+            let text = notch.shelf.is_text(path)
+            let link = notch.shelf.is_link(path)
+            if !text { menu_item(mut v, "open", "Open", "arrow.up.forward.square", TEXT, .OpenFile(path.clone())) }
+            if !text && !link { menu_item(mut v, "show", "Show in Finder", "folder", TEXT, .Reveal(path.clone())) }
+            menu_item(mut v, "copy", if text { "Copy text" } else if link { "Copy link" } else { "Copy path" }, "doc.on.doc", TEXT, .Copy(notch.shelf.plain(path)))
+            menu_item(mut v, "off", "Take off the shelf", "xmark.circle", CORAL, .Unshelf(path.clone()))
+            menu_item(mut v, "all", "Clear the shelf", "trash", CORAL, .ClearShelf)
+        }
+    }
+}

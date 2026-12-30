@@ -1,0 +1,86 @@
+/// What opens the notch by itself: an alert, a meeting about to start, and a permission request.
+namespace notch
+
+fn draw_alert(s: State, accent: ui.Color, w: f32, mut v: ui.View<Msg>) {
+    v.row("alert", ui.Box { w: .Fixed(w), h: .Fixed(38.0), align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+        if !s.board.alert_tty.is_empty() { v.on_click(.Show(s.board.alert_tty.clone())) }
+        draw_glyph(mut v, "g", if s.board.alert_failed { .Failed } else if s.board.alert.ends_with("Terminal") { .Waiting } else { .Done }, accent)
+        say(mut v, "a", notch.board.clip(s.board.alert, 46), TEXT, font(13.0, MEDIUM))
+    }
+}
+
+/// A meeting about to start.
+fn draw_heads(s: State, m: notch.day.Meeting, accent: ui.Color, w: f32, mut v: ui.View<Msg>) {
+    v.row("heads", ui.Box { w: .Fixed(w), h: .Fixed(56.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(22.0, 0.0) }) { mut v =>
+        v.col("t", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            say(mut v, "n", notch.board.clip(m.title, 32), TEXT, font(15.0, SEMIBOLD))
+            say(mut v, "in", notch.day.until(m.starts_in - std.num.min(s.day_age(), m.starts_in)), accent, font(13.0, MEDIUM))
+        }
+        if !m.link.is_empty() { pill(mut v, "join", "Join", 68.0, accent, ui.Color.from_rgb(0x000000, 1.0), .Join(m.link.clone())) }
+        symbol(mut v, "close", "Dismiss", "xmark", 32.0, 12.0, DIM, .Dismiss)
+    }
+}
+
+const CODE_LINE: f32 = 19.0
+const CODE_COLUMNS: u64 = 72
+
+/// Lines `text` takes in the request card once wrapped.
+fn wrapped_lines(text: str) -> u64 {
+    let n: u64 = 0
+    for line in text.lines() { n += std.num.max(1, (line.len() + CODE_COLUMNS - 1) / CODE_COLUMNS) }
+    std.num.max(n, 1)
+}
+
+fn code_height(r: notch.board.Request) -> f32 {
+    std.num.min(wrapped_lines(r.detail), 9).to_f32() * CODE_LINE + 24.0
+}
+
+fn request_height(r: notch.board.Request) -> f32 { 38.0 + code_height(r) + 12.0 + 38.0 + 16.0 }
+
+fn draw_request(s: State, r: notch.board.Request, mut v: ui.View<Msg>) {
+    let more = s.board.requests.len() - 1
+    let wants = if r.tool == "Bash" { "run a command" } else if r.tool == "Edit" { "edit a file" }
+        else if r.tool == "Write" { "write a file" } else { "use ${notch.board.clip(r.tool, 26)}" }
+    v.row("who", ui.Box { h: .Fixed(38.0), align: .Center, gap: 5.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+        say(mut v, "p", notch.board.clip(r.project, 22), TEXT, font(15.0, SEMIBOLD))
+        say(mut v, "w", "wants to $wants", DIM, font(15.0, REGULAR))
+        v.space()
+        if more > 0 { say(mut v, "q", "$more more", AMBER, font(12.0, MEDIUM)) }
+    }
+    // Dark whatever is behind the glass: this is the text being approved.
+    let card = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.72)), radius: 12.0, corners: .Squircle, clip_children: true })
+    v.scroll("cmd", ui.Box { h: .Fixed(code_height(r)), style: card, pad: ui.Insets.xy(14.0, 12.0) }) { mut v =>
+        let mono = ui.Font { line_height: CODE_LINE, trim_line_height: false, ..font(13.0, MONO) }
+        let changes = r.tool == "Edit" || r.tool == "Write"
+        let lines = r.detail.lines()
+        if changes && lines.len() <= 60 {
+            for i in 0..lines.len() {
+                let color = if lines[i].starts_with("+ ") { TEAL } else if lines[i].starts_with("- ") { CORAL } else { TEXT }
+                let st = v.style(ui.Style { color: .Some(color), font: mono })
+                v.text_box("l$i", lines[i], .Fill, .Hug, st)
+            }
+        } else {
+            let st = v.style(ui.Style { color: .Some(TEXT), font: mono })
+            v.text_box("all", r.detail, .Fill, .Hug, st)
+        }
+    }
+    v.rect("gap", ui.Box { h: .Fixed(12.0) })
+    let label = font(14.0, SEMIBOLD)
+    let deny = v.style(ui.Style { bg: .Some(RAISED), hover_bg: .Some(LIT), color: .Some(TEXT), font: ui.Font { align: .Center, ..label }, radius: 11.0, corners: .Squircle })
+    // The button fills while it is still ignoring clicks, so the wait is something you can see.
+    let ready = std.num.min((s.now - std.num.min(s.board.front_since, s.now)).to_f32() / notch.board.ALLOW_DELAY_NS.to_f32(), 1.0)
+    let shell = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x1C4A3D, 1.0)), radius: 11.0, corners: .Squircle, clip_children: true })
+    let fill = v.style(ui.Style { bg: .Some(TEAL), radius: 11.0, corners: .Squircle })
+    let half: f32 = (INNER_W - 8.0) / 2.0
+    v.row("answer", ui.Box { h: .Fixed(38.0), gap: 8.0 }) { mut v =>
+        v.button_box("deny", "Deny", .Fixed(half), .Fixed(38.0), deny, .Deny(r.id))
+        v.stack("allow", ui.Box { w: .Fixed(half), h: .Fixed(38.0), style: shell }) { mut v =>
+            v.rect("fill", ui.Box { w: .Fixed(half * ready), h: .Fixed(38.0), style: fill })
+            let on = v.style(ui.Style {
+                color: .Some(if ready >= 1.0 { ui.Color.from_rgb(0x04211A, 1.0) } else { TEXT })
+                bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(0xFFFFFF, 0.22)), font: ui.Font { align: .Center, ..label }, radius: 11.0, corners: .Squircle
+            })
+            v.button_box("allow", "Allow", .Fixed(half), .Fixed(38.0), on, .Allow(r.id))
+        }
+    }
+}
