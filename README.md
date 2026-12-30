@@ -37,7 +37,7 @@ Meetings come from the Calendar app, so a Google calendar shows up once its acco
 
 ## Settings
 
-The gear at the top right has eight fonts, eight colours (one follows the window you are using), three animation styles, how long to hover before the notch opens, and switches for each tab, alerts, meeting reminders, token counts, the glass and opening at login.
+The gear at the top right has eight fonts, eight colours (one follows the window you are using), four sizes each for the open panel and the closed notch, three animation styles, how long to hover before the notch opens, and switches for each tab, alerts, meeting reminders, token counts, the glass and opening at login.
 
 ![The Settings tab](docs/settings.png)
 

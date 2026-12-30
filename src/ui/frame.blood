@@ -73,8 +73,9 @@ fn draw(_w: Win, s: State, mut v: ui.View<Msg>) {
 /// it holds the tabs.
 fn draw_strip(s: State, accent: ui.Color, w: f32, mut v: ui.View<Msg>) {
     let open = s.view() is .Panel
-    let h = if open { 44.0 } else { s.notch_h + 6.0 }
-    v.row("strip", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, pad: ui.Insets.xy(if open { 14.0 } else { 16.0 }, 0.0) }) { mut v =>
+    let h = if open { 44.0 } else { s.bar() }
+    let k = s.mark()
+    v.row("strip", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, pad: ui.Insets.xy(if open { 14.0 } else { 16.0 * k }, 0.0) }) { mut v =>
         if open {
             v.row("tabs", ui.Box { w: .Hug, align: .Center, gap: 4.0 }) { mut v =>
                 symbol(mut v, "agents", "Agents", "terminal.fill", 32.0, 13.0, if s.tab is .Agents { accent } else { FAINT }, .Open(.Agents))
@@ -86,22 +87,22 @@ fn draw_strip(s: State, accent: ui.Color, w: f32, mut v: ui.View<Msg>) {
             symbol(mut v, "settings", "Settings", "gearshape.fill", 32.0, 13.0, if s.tab is .Settings { accent } else { FAINT }, .Open(.Settings))
             symbol(mut v, "quit", "Quit Notch", "power", 32.0, 12.0, FAINT, .Quit)
         } else {
-            v.row("marks", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+            v.row("marks", ui.Box { w: .Hug, align: .Center, gap: 8.0 * k }) { mut v =>
                 let n = s.board.sessions.len()
-                for i in 0..std.num.min(n, GLYPHS) { draw_glyph(mut v, "g$i", glyph_of(s.board.sessions[i]), accent, s.lit) }
-                if n > GLYPHS { say(mut v, "more", "+${n - GLYPHS}", DIM, font(12.0, SEMIBOLD)) }
+                for i in 0..std.num.min(n, GLYPHS) { draw_glyph(mut v, "g$i", glyph_of(s.board.sessions[i]), accent, s.lit, k) }
+                if n > GLYPHS { say(mut v, "more", "+${n - GLYPHS}", DIM, font(12.0 * k, SEMIBOLD)) }
             }
             v.space()
             if s.soon() is .Some(left) {
-                v.icon("meeting", "calendar", ui.Size.new(16.0, 16.0), ui.IconSpec { pt_size: 11.5, weight: 2, tint: .Color(accent) })
-                v.rect("mgap", ui.Box { w: .Fixed(4.0) })
-                say(mut v, "soon", "${(left + 59) / 60}m", accent, ui.Font { tabular_digits: true, ..font(12.5, SEMIBOLD) })
-                if s.playing() { v.rect("gap", ui.Box { w: .Fixed(8.0) }) }
+                v.icon("meeting", "calendar", ui.Size.new(16.0 * k, 16.0 * k), ui.IconSpec { pt_size: 11.5 * k, weight: 2, tint: .Color(accent) })
+                v.rect("mgap", ui.Box { w: .Fixed(4.0 * k) })
+                say(mut v, "soon", "${(left + 59) / 60}m", accent, ui.Font { tabular_digits: true, ..font(12.5 * k, SEMIBOLD) })
+                if s.playing() { v.rect("gap", ui.Box { w: .Fixed(8.0 * k) }) }
             } else if s.focus_until > 0 {
-                say(mut v, "focus", "${(s.focus_left() + 59) / 60}m", accent, ui.Font { tabular_digits: true, ..font(12.5, SEMIBOLD) })
-                if s.playing() { v.rect("gap", ui.Box { w: .Fixed(8.0) }) }
+                say(mut v, "focus", "${(s.focus_left() + 59) / 60}m", accent, ui.Font { tabular_digits: true, ..font(12.5 * k, SEMIBOLD) })
+                if s.playing() { v.rect("gap", ui.Box { w: .Fixed(8.0 * k) }) }
             }
-            if s.playing() { draw_art(s, mut v, 24.0, 6.0) }
+            if s.playing() { draw_art(s, mut v, 24.0 * k, 6.0 * k) }
         }
     }
 }

@@ -154,6 +154,7 @@ Changing one of these is a security or privacy change. Say so in the pull reques
 - The window must reach above the menu bar's level and at least 64 points down before Blood will place it. See `shell`.
 - Anything that moves makes Blood draw at up to 120 frames a second. `notch_pace` sets the speed: 120 for opening, fades and anything under the pointer, 60 for marks on the open panel, 24 for marks on the closed notch, where `lights.m` takes over at rest. A new animation started by something other than a click or the pointer must set `fast_until`, or it runs slowly.
 - `sh.frame()` loops again at once, without waiting for the screen. Asked for on every turn it takes a whole core, so use `sh.every` with `.Step` while something moves. Measure CPU after adding motion.
+- The open size is a zoom of the whole window (`Settings.zoom`), so everything in `ui/` is laid out as if there were none, and `notch_w` and `notch_h` are divided by it. Blood zooms a window's size but not its position, and native code sees real points, so `shell` and `State.lights` multiply. The closed size is separate (`Settings.shut`) and takes the zoom out again.
 - A window sits 30 points above the screen (`OVER`) to hide the glass's round top corners. `y = -30` is right.
 - Claude Code writes one reply on several log lines and repeats its token usage on each, so `usage.m` counts a reply once. The log is not a documented format and may change.
 - macOS thinks `.ts` files are video. Some apps rename them for that reason; the shelf passes on the right name.

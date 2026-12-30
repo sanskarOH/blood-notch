@@ -34,6 +34,8 @@ fn draw_settings(s: State, accent: ui.Color, mut v: ui.View<Msg>) {
         }
         draw_fonts(set.font, accent, mut v)
         draw_colours(set.colour, mut v)
+        draw_choice(mut v, "panel", "Open size", set.panel, accent)
+        draw_choice(mut v, "closed", "Closed size", set.closed, accent)
         draw_choice(mut v, "motion", "Animation", set.motion, accent)
         draw_choice(mut v, "opens", "Open on hover", set.opens, accent)
         v.row("switches", ui.Box { w: .Fill, h: .Hug, gap: 28.0 }) { mut v =>

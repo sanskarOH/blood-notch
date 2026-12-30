@@ -31,9 +31,13 @@ struct State {
     /// Written while drawing, read by the loop: the pointer is over the notch.
     pointer: Atomic<bool>
     screen: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 1512.0, h: 982.0 }
+    /// The camera housing: where it starts on the screen, in points, and its size in zoomed points, as
+    /// everything drawn is.
     notch_x: f32 = 663.5
     notch_w: f32 = 185.0
     notch_h: f32 = 32.0
+    /// The zoom Blood draws at now.
+    zoom: f32 = 1.0
     /// When the pointer arrived, so that crossing the notch on the way elsewhere does not open it.
     entered: u64 = 0
     /// The body's resting size, the one it is leaving, and when it will have arrived.

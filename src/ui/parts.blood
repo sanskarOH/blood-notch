@@ -106,28 +106,28 @@ fn ink(width: f32, color: ui.Color) -> ui.canvas.StrokeStyle {
 }
 
 /// Status as a shape as well as a colour, so it reads without telling the colours apart. When `lit`,
-/// the system draws the moving part.
-fn draw_glyph(mut v: ui.View<Msg>, key: str, g: Glyph, accent: ui.Color, lit: bool = false) {
-    v.canvas(key, ui.Size.new(14.0, 14.0)) { mut c, _ =>
+/// the system draws the moving part. `k` makes it larger.
+fn draw_glyph(mut v: ui.View<Msg>, key: str, g: Glyph, accent: ui.Color, lit: bool = false, k: f32 = 1.0) {
+    v.canvas(key, ui.Size.new(14.0 * k, 14.0 * k)) { mut c, _ =>
         let o = c.bounds
-        let mid = pt(o.x + 7.0, o.y + 7.0)
+        let mid = pt(o.x + 7.0 * k, o.y + 7.0 * k)
         match g {
-            .Ready => c.arc(mid, 4.5, 0.0, motion.TAU, ink(1.5, DIM.with_alpha(0.7)))
+            .Ready => c.arc(mid, 4.5 * k, 0.0, motion.TAU, ink(1.5 * k, DIM.with_alpha(0.7)))
             .Working => {
-                c.arc(mid, 5.0, 0.0, motion.TAU, ink(1.8, accent.with_alpha(0.22)))
-                if !lit { c.arc(mid, 5.0, 0.0, 1.9, ui.canvas.StrokeStyle { drift: .Spin { rad_per_s: 4.5 }, ..ink(1.8, accent) }) }
+                c.arc(mid, 5.0 * k, 0.0, motion.TAU, ink(1.8 * k, accent.with_alpha(0.22)))
+                if !lit { c.arc(mid, 5.0 * k, 0.0, 1.9, ui.canvas.StrokeStyle { drift: .Spin { rad_per_s: 4.5 }, ..ink(1.8 * k, accent) }) }
             }
             .Waiting => {
-                c.arc(mid, 1.6, 0.0, motion.TAU, ink(3.4, AMBER))
-                if !lit { c.arc(mid, 5.8, 0.0, motion.TAU, ui.canvas.StrokeStyle { drift: .Breathe { period_ns: 1_400_000_000, low: 0.1 }, ..ink(1.4, AMBER) }) }
+                c.arc(mid, 1.6 * k, 0.0, motion.TAU, ink(3.4 * k, AMBER))
+                if !lit { c.arc(mid, 5.8 * k, 0.0, motion.TAU, ui.canvas.StrokeStyle { drift: .Breathe { period_ns: 1_400_000_000, low: 0.1 }, ..ink(1.4 * k, AMBER) }) }
             }
             .Done => {
-                c.line(pt(o.x + 2.8, o.y + 7.6), pt(o.x + 5.8, o.y + 10.6), ink(1.9, TEAL))
-                c.line(pt(o.x + 5.8, o.y + 10.6), pt(o.x + 11.4, o.y + 4.2), ink(1.9, TEAL))
+                c.line(pt(o.x + 2.8 * k, o.y + 7.6 * k), pt(o.x + 5.8 * k, o.y + 10.6 * k), ink(1.9 * k, TEAL))
+                c.line(pt(o.x + 5.8 * k, o.y + 10.6 * k), pt(o.x + 11.4 * k, o.y + 4.2 * k), ink(1.9 * k, TEAL))
             }
             .Failed => {
-                c.line(pt(o.x + 3.6, o.y + 3.6), pt(o.x + 10.4, o.y + 10.4), ink(1.9, CORAL))
-                c.line(pt(o.x + 10.4, o.y + 3.6), pt(o.x + 3.6, o.y + 10.4), ink(1.9, CORAL))
+                c.line(pt(o.x + 3.6 * k, o.y + 3.6 * k), pt(o.x + 10.4 * k, o.y + 10.4 * k), ink(1.9 * k, CORAL))
+                c.line(pt(o.x + 10.4 * k, o.y + 3.6 * k), pt(o.x + 3.6 * k, o.y + 10.4 * k), ink(1.9 * k, CORAL))
             }
         }
     }

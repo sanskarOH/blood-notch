@@ -28,24 +28,24 @@ static void loop(CALayer *l, NSString *key, id from, id to, double seconds, bool
     [l addAnimation:a forKey:key];
 }
 
-static CAShapeLayer *ring(CGFloat x, CGFloat y, CGFloat radius, CGFloat sweep, CGFloat width, CGColorRef color) {
+static CAShapeLayer *ring(CGFloat x, CGFloat y, CGFloat radius, CGFloat sweep, CGFloat width, CGFloat k, CGColorRef color) {
     CAShapeLayer *l = [CAShapeLayer layer];
-    l.bounds = CGRectMake(0, 0, 14, 14);
+    l.bounds = CGRectMake(0, 0, 14 * k, 14 * k);
     l.position = CGPointMake(x, y);
     CGMutablePathRef p = CGPathCreateMutable();
-    CGPathAddArc(p, NULL, 7, 7, radius, 0, sweep, false);
+    CGPathAddArc(p, NULL, 7 * k, 7 * k, radius * k, 0, sweep, false);
     l.path = p;
     CGPathRelease(p);
     l.fillColor = NULL;
     l.strokeColor = color;
-    l.lineWidth = width;
+    l.lineWidth = width * k;
     l.lineCap = kCALineCapRound;
     l.contentsScale = 2;
     return l;
 }
 
 /// v: left, top, width, height of the body; y of the marks; accent r g b (0 to 1); lip (0 none,
-/// 1 travels, 2 breathes); four marks (0 none, 1 spins, 2 pulses); two spare. All zero hides them.
+/// 1 travels, 2 breathes); four marks (0 none, 1 spins, 2 pulses); how large the marks are; the zoom. All zero hides them.
 void notch_lights(const float *v, size_t n) {
     if (n != LIGHTS || memcmp(v, g_last, sizeof g_last) == 0) return;
     NSWindow *win = notch_window();
@@ -61,22 +61,23 @@ void notch_lights(const float *v, size_t n) {
     [CATransaction setDisableActions:YES];
     g_lights.layer.sublayers = nil;
     CGColorRef accent = CGColorCreateSRGB(v[5], v[6], v[7], 1), amber = CGColorCreateSRGB(1, 0.714, 0.337, 1);
+    CGFloat k = v[13], zoom = v[14];
     for (int i = 0; i < 4; i++) {
-        CGFloat x = v[0] + 16 + 7 + i * 22, y = v[4];
+        CGFloat x = v[0] + (16 + 7 + i * 22) * k, y = v[4];
         if (v[9 + i] == 1) {
-            CAShapeLayer *l = ring(x, y, 5, 1.9, 1.8, accent);
+            CAShapeLayer *l = ring(x, y, 5, 1.9, 1.8, k, accent);
             [g_lights.layer addSublayer:l];
             loop(l, @"transform.rotation.z", @0, @(2 * M_PI), 2 * M_PI / 4.5, false);
         } else if (v[9 + i] == 2) {
-            CAShapeLayer *l = ring(x, y, 5.8, 2 * M_PI, 1.4, amber);
+            CAShapeLayer *l = ring(x, y, 5.8, 2 * M_PI, 1.4, k, amber);
             [g_lights.layer addSublayer:l];
             loop(l, @"opacity", @1, @0.1, 1.4, true);
         }
     }
     if (v[8] > 0) {
-        CGFloat w = v[2] - 68;
+        CGFloat w = v[2] - 68 * zoom;
         CALayer *clip = [CALayer layer];
-        clip.frame = CGRectMake(v[0] + 34, v[1] + v[3] - 1.75, w, 1.5);
+        clip.frame = CGRectMake(v[0] + 34 * zoom, v[1] + v[3] - 1.75 * zoom, w, 1.5 * zoom);
         clip.masksToBounds = YES;
         clip.cornerRadius = 0.75;
         [g_lights.layer addSublayer:clip];
@@ -87,7 +88,7 @@ void notch_lights(const float *v, size_t n) {
             CGColorRelease(none);
             l.startPoint = CGPointMake(0, 0.5);
             l.endPoint = CGPointMake(1, 0.5);
-            l.frame = CGRectMake(-w * 0.42, 0, w * 0.42, 1.5);
+            l.frame = CGRectMake(-w * 0.42, 0, w * 0.42, 1.5 * zoom);
             [clip addSublayer:l];
             loop(l, @"position.x", @(-w * 0.21), @(w * 1.21), 2.6, false);
         } else {

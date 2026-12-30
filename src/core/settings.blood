@@ -8,6 +8,8 @@ pub struct Settings {
     pub colour: str = "violet"
     pub motion: str = "smooth"
     pub opens: str = "quick"
+    pub closed: str = "regular"
+    pub panel: str = "regular"
     pub glass: bool = true
     pub music: bool = true
     pub today: bool = true
@@ -25,6 +27,7 @@ pub fn choices(key: str) -> Vec<(str, str)> {
         [("window", "Match the window"), ("violet", "Violet"), ("ocean", "Ocean"), ("mint", "Mint"), ("lime", "Lime"), ("sunset", "Sunset"), ("rose", "Rose"), ("silver", "Silver")]
     } else if key == "motion" { [("snappy", "Snappy"), ("smooth", "Smooth"), ("bouncy", "Bouncy")] }
     else if key == "opens" { [("quick", "At once"), ("short", "Short wait"), ("long", "Long wait")] }
+    else if key == "closed" || key == "panel" { [("small", "Small"), ("regular", "Regular"), ("large", "Large"), ("huge", "Huge")] }
     else { [] }
 }
 
@@ -34,6 +37,8 @@ pub fn Settings.set(mut s: Settings, key: str, value: str) -> bool {
         if key == "font" { s.font = value.clone() }
         else if key == "colour" { s.colour = value.clone() }
         else if key == "motion" { s.motion = value.clone() }
+        else if key == "closed" { s.closed = value.clone() }
+        else if key == "panel" { s.panel = value.clone() }
         else { s.opens = value.clone() }
         return true
     }
@@ -67,7 +72,7 @@ pub fn parse(text: str) -> Settings {
 fn on(b: bool) -> str { if b { "on" } else { "off" } }
 
 pub fn Settings.text(s: Settings) -> str {
-    "font=${s.font}\ncolour=${s.colour}\nmotion=${s.motion}\nopens=${s.opens}\nglass=${on(s.glass)}\nmusic=${on(s.music)}\ntoday=${on(s.today)}\nshelf=${on(s.shelf)}\nfinished=${on(s.finished)}\nmeetings=${on(s.meetings)}\ntokens=${on(s.tokens)}\n"
+    "font=${s.font}\ncolour=${s.colour}\nmotion=${s.motion}\nopens=${s.opens}\nclosed=${s.closed}\npanel=${s.panel}\nglass=${on(s.glass)}\nmusic=${on(s.music)}\ntoday=${on(s.today)}\nshelf=${on(s.shelf)}\nfinished=${on(s.finished)}\nmeetings=${on(s.meetings)}\ntokens=${on(s.tokens)}\n"
 }
 
 /// The colour behind the palette. The window's own colour is not known here, so it starts as violet.
@@ -86,11 +91,23 @@ pub fn Settings.dwell_ns(s: Settings) -> u64 {
     if s.opens == "long" { 500_000_000 } else if s.opens == "short" { 200_000_000 } else { 60_000_000 }
 }
 
+/// How much larger than usual everything in the open notch is. Blood allows 0.75 to 1.6.
+pub fn Settings.zoom(s: Settings) -> f32 {
+    if s.panel == "small" { 0.85 } else if s.panel == "large" { 1.2 } else if s.panel == "huge" { 1.4 } else { 1.0 }
+}
+
+/// The closed notch, whatever the zoom: how much larger its marks are, and how many points it reaches
+/// below the camera and past it on each side, besides what its marks need.
+pub fn Settings.shut(s: Settings) -> (f32, f32, f32) {
+    if s.closed == "small" { (0.8, 2.0, 0.0) } else if s.closed == "large" { (1.2, 12.0, 14.0) }
+    else if s.closed == "huge" { (1.4, 20.0, 28.0) } else { (1.0, 6.0, 0.0) }
+}
+
 test "settings survive being saved, and bad lines change nothing" {
     let s = Settings {}
-    assert s.set("font", "pixel") && s.set("colour", "mint") && s.set("glass", "off") && s.set("opens", "long")
+    assert s.set("font", "pixel") && s.set("colour", "mint") && s.set("glass", "off") && s.set("opens", "long") && s.set("closed", "huge") && s.set("panel", "small")
     assert parse(s.text()) == s
-    assert !s.set("font", "../../x") && !s.set("glass", "maybe") && !s.set("nothing", "on") && !s.set("font", "on")
+    assert !s.set("font", "../../x") && !s.set("glass", "maybe") && !s.set("nothing", "on") && !s.set("font", "on") && !s.set("panel", "9")
     assert parse("font=evil\n=\nglass\nmotion=bouncy=\nshelf=off\n") == Settings { shelf: false }
     assert parse("") == Settings {}
 }

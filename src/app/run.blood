@@ -60,16 +60,19 @@ fn app() -> u8 needs { std.sys.Host, ui.WindowHost, notch.native.Native } fails 
                 let (r8, g8, b8) = if cover is .Some(p) { notch.picture.tint_of(p) } else { (230u8, 228u8, 224u8) }
                 s.tint = ui.Color.srgb(r8, g8, b8, 1.0)
             }
+            if s.zoom != s.settings.zoom() {
+                let _ = w.set_ui_scale((s.settings.zoom() * 1000.0 + 0.5).to_u64())
+                s.zoom = s.settings.zoom()
+                s.settled = 0
+            }
             if w.window_display() is .Some(m) {
                 if s.screen != m.frame_rect() { s.settled = 0 }
                 s.screen = m.frame_rect()
-                s.notch_x = s.screen.x + (s.screen.w - s.notch_w) / 2.0
-                if m.has_notch() {
-                    s.notch_w = s.screen.w - m.aux_top_left_w - m.aux_top_right_w
-                    s.notch_x = s.screen.x + m.aux_top_left_w
-                    // Insets are left, top, right, bottom.
-                    s.notch_h = std.simd.f32x4.lane(m.safe_insets, 1)
-                }
+                let width = if m.has_notch() { s.screen.w - m.aux_top_left_w - m.aux_top_right_w } else { 185.0 }
+                s.notch_x = s.screen.x + if m.has_notch() { m.aux_top_left_w } else { (s.screen.w - width) / 2.0 }
+                s.notch_w = width / s.zoom
+                // Insets are left, top, right, bottom.
+                s.notch_h = if m.has_notch() { std.simd.f32x4.lane(m.safe_insets, 1) / s.zoom } else { 32.0 / s.zoom }
             }
         }
         if !watching {
