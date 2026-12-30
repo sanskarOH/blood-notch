@@ -120,8 +120,8 @@ fn State.settle(mut s: State) needs { notch.native.Native } {
     s.lit = rest && s.moving_marks()
     notch.native.Native.lights(s.lights())
     // The glass clears just after a move, so that counts as moving too.
-    let fast = s.now < s.moving_until + MOVE_NS || s.now < s.fast_until || s.drag is .Some(_) || s.arming()
-    notch.native.Native.pace(if fast { 1 } else { 0 })
+    let fast = s.now < s.moving_until + MOVE_NS || s.now < s.fast_until || s.drag is .Some(_) || s.arming() || s.entered > 0 && !s.hover
+    notch.native.Native.pace(if fast { 2 } else if s.view() is .Panel { 1 } else { 0 })
 }
 
 fn fonts() -> ui.app.FontSet needs { std.sys.Process } fails { std.sys.IoError } {

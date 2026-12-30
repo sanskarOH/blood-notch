@@ -45,6 +45,8 @@ Merge this into `~/.claude/settings.json`, with the full path to your copy. Use 
 
 ## Benchmarks
 
+Everything that moves is drawn at 120 frames a second on a 120 Hz screen: opening, closing, changing tabs, menus. Opening starts about 55 ms after the pointer arrives.
+
 Measured on 30 December 2026 on an Apple M5 with 24 GB, macOS 26.4. The 15 agents are simulated: real hook calls, no real Claude sessions.
 
 | State | CPU, % of one core | Memory |
@@ -53,7 +55,7 @@ Measured on 30 December 2026 on an Apple M5 with 24 GB, macOS 26.4. The 15 agent
 | Closed, meeting countdown showing | 0.20 | 71 MB |
 | Closed, 15 agents working | 0.15 | 27 MB |
 | Closed, all 15 also running tools | 1.7 | 75 MB |
-| Agents tab open, 15 working | 3.5 | 83 MB |
+| Agents tab open, 4 working | 8.5 | |
 | Music tab open | 0.25 | 85 MB |
 | Today tab open, 12 meetings | 0.19 | 84 MB |
 | Shelf tab open, 12 files | 0.35 | 84 MB |
@@ -62,6 +64,8 @@ Measured on 30 December 2026 on an Apple M5 with 24 GB, macOS 26.4. The 15 agent
 |---|---|---|
 | One at a time | 4.8 ms | |
 | 15 agents at once, 55 calls, none failed | 21.5 ms | 24 ms |
+
+The Agents tab was measured again after its marks went from 24 to 60 frames a second.
 
 What the work on speed changed, before the Today and Shelf tabs were added:
 

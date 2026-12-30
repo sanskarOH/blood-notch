@@ -5,6 +5,8 @@ enum Msg {
     /// A bar being dragged, let go at a share of its width, or given up.
     Slide(Bar, f32), Drop(Bar, f32), LetGo
     Connect, Read(i32), Tick
+    /// Nothing but another turn of the loop, while something moves or is held.
+    Step
     Open(Tab), Allow(i32), Deny(i32), Show(str), Spotify(str), Quit
     /// Asks for the calendar, joins a meeting, and starts a focus timer in minutes, where 0 stops it.
     Calendar, Join(str), Focus(u64)
@@ -30,6 +32,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { notch.native.
         }
         .Read(fd) => { s.read(fd); return }
         .Tick => { s.prune(); return }
+        .Step => { return }
         .Allow(fd) => if s.board.can_allow(fd, s.now) { s.answer(fd, "allow") }
         .Deny(fd) => s.answer(fd, "deny")
         .Show(tty) => notch.terminal.show(tty)
@@ -78,7 +81,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { notch.native.
         .Quit => cmds.quit()
         .Open(tab) => s.tab = tab
         .Background => {}
-        .Menu(id) => { s.menu = id; s.ending = false; return }
+        .Menu(id) => { s.menu = id; s.ending = false; s.fast_until = s.now + MOVE_NS; return }
         .Folder(cwd) => notch.terminal.show_folder(cwd)
         .Copy(text) => notch.native.Native.copy("$text\0")
         .Mute(id) => if s.board.index(id) is .Some(i) { s.board.sessions[i].muted = !s.board.sessions[i].muted }
@@ -92,4 +95,5 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { notch.native.
     // Any click but the ones above is done with the menu.
     s.menu = ""
     s.ending = false
+    s.fast_until = s.now + MOVE_NS
 }

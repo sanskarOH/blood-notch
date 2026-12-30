@@ -16,6 +16,6 @@ pub extern service Native {
     fn file(@ptr path: [u8], show: u32) = "notch_file"
     fn tidy(@ptr shelf: [u8]) = "notch_tidy"
     fn prepare() = "notch_prepare"
-    fn pace(fast: u32) = "notch_pace"
+    fn pace(speed: u32) = "notch_pace"
     fn terminal(mut out: [u8]) -> i32 = "notch_terminal"
 }

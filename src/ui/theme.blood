@@ -31,8 +31,8 @@ const MONO: u8 = 19
 fn font(size: f32, face: u8) -> ui.Font { ui.Font.sized(size, face) }
 
 const MORPH: motion.Token = motion.Token {
-    enter: motion.Spring { duration: 0.42, bounce: 0.14 }
-    exit: motion.Spring { duration: 0.32, bounce: 0.0 }
+    enter: motion.Spring { duration: 0.34, bounce: 0.14 }
+    exit: motion.Spring { duration: 0.26, bounce: 0.0 }
 }
 
 fn channel(x: f32) -> u8 { std.num.clamp(x, 0.0, 255.0).to_u8() }

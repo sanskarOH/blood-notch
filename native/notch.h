@@ -17,7 +17,7 @@ void notch_take_drops(void);
 
 // window.m
 void notch_prepare(void);
-void notch_pace(uint32_t fast);
+void notch_pace(uint32_t speed);
 int32_t notch_over(void);
 
 // events.m

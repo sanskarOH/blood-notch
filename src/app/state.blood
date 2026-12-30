@@ -1,12 +1,13 @@
 /// Everything the running app remembers, and what follows from it. Nothing here does I/O.
 namespace notch
 
-const MOVE_NS: u64 = 520_000_000
+/// Long enough for `MORPH` to come within a pixel of its end.
+const MOVE_NS: u64 = 430_000_000
 
 /// How long the notch stays open for a meeting about to start.
 const HEADS_NS: u64 = 30_000_000_000
 
-const DWELL_NS: u64 = 110_000_000
+const DWELL_NS: u64 = 60_000_000
 @derive(Copy, Eq) enum Win { Notch }
 @derive(Copy, Eq) enum Tab { Agents, Music, Today, Shelf }
 @derive(Copy, Eq) enum Bar { Song, Volume }
