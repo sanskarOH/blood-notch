@@ -11,6 +11,29 @@ pub fn socket_dir() -> str needs { std.sys.Env } {
 }
 pub fn socket_path() -> str needs { std.sys.Env } { "${socket_dir()}/notch.sock" }
 
+/// All of what a tool call would do. File edits read as a change; anything with a field this does
+/// not know is shown as it came, so nothing can hide.
+fn describe(tool: str, input: std.json.Cursor) -> str fails { std.json.Bad } {
+    if tool == "Bash" { return input.str_or("command", "")? }
+    let known = true
+    let fields = input
+    while fields.next_field()? is .Some(f) {
+        let k = f.key_str()?
+        if !(k == "file_path" || (tool == "Write" && k == "content")
+            || (tool == "Edit" && (k == "old_string" || k == "new_string" || k == "replace_all"))) { known = false }
+    }
+    if known && tool == "Write" {
+        return "${input.str_or("file_path", "")?}\n${prefixed("+ ", input.str_or("content", "")?)}"
+    }
+    if known && tool == "Edit" {
+        let all = if input.bool_or("replace_all", false)? { " (every match)" } else { "" }
+        return "${input.str_or("file_path", "")?}$all\n${prefixed("- ", input.str_or("old_string", "")?)}\n${prefixed("+ ", input.str_or("new_string", "")?)}"
+    }
+    std.text.from_utf8_slice(input.raw()?) ?? ""
+}
+
+fn prefixed(mark: str, text: str) -> str { "$mark${text.replace("\n", "\n$mark")}" }
+
 /// The hook JSON as an `Event`, with everything the request would do in `detail`.
 pub fn parse(json: [u8]) -> notch.board.Event fails { std.json.Bad } {
     let c = std.json.Cursor.new(json)
@@ -20,11 +43,9 @@ pub fn parse(json: [u8]) -> notch.board.Event fails { std.json.Bad } {
     // The two "after" events name the same work, so a request answered in the terminal can be matched.
     if kind == "PermissionRequest" || kind == "PostToolUse" || kind == "PostToolUseFailure" {
         if c.get_field("tool_input")? is .Some(input) {
-            detail = if tool == "Bash" { input.str_or("command", "")? } else {
-                std.text.from_utf8_slice(input.raw()?) ?? ""
-            }
+            detail = describe(tool, input)?
         }
-    }
+    } else if kind == "UserPromptSubmit" { detail = notch.board.clip(c.str_or("prompt", "")?, 200) }
     let answerable = kind == "PermissionRequest" && !detail.is_empty() && detail.len() <= MAX_DETAIL
         && tool != "AskUserQuestion" && tool != "ExitPlanMode"
     if detail.len() > MAX_DETAIL { detail = "" }
@@ -35,22 +56,13 @@ pub fn parse(json: [u8]) -> notch.board.Event fails { std.json.Bad } {
     }
 }
 
-/// The nearest ancestor of `pid` that has a terminal, from `ps -axo pid=,ppid=,tty=` output.
-pub fn terminal_of(ps: str, pid: u64) -> (u64, str) {
-    let at = pid
-    for _ in 0..12u64 {
-        let next: u64 = 0
-        for line in ps.lines() {
-            let f = line.split(" ").filter { w => !w.is_empty() }
-            if f.len() >= 3 && (std.num.parse_u64(f[0]) ?? 0) == at {
-                if f[2].starts_with("tty") { return (at, f[2].clone()) }
-                next = std.num.parse_u64(f[1]) ?? 0
-            }
-        }
-        if next <= 1 { break }
-        at = next
-    }
-    (0, "")
+/// See `native.m`.
+pub extern service Native {
+    fn watch(@ptr socket: [u8], @ptr program: [u8]) = "notch_watch"
+    fn lights(v: [f32]) = "notch_lights"
+    fn prepare() = "notch_prepare"
+    fn pace(fast: u32) = "notch_pace"
+    fn terminal(mut out: [u8]) -> i32 = "notch_terminal"
 }
 
 /// What Claude Code should read, or nothing when there was no clear answer.
@@ -73,14 +85,16 @@ pub fn send(e: notch.board.Event, wait: bool) -> str needs { std.sys.Env, std.sy
     rx.to_str()?
 }
 
-pub fn run() needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+pub fn run() needs { Native, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let input = std.sys.Stdio.read_all_bytes(std.u64.MAX)?
     let e = parse(input.view_of())?
-    let cmd = std.sys.command("/bin/ps")
-    cmd.args = ["-axo", "pid=,ppid=,tty="]
-    let ps = std.sys.Process.run_status(cmd)?
-    let found = terminal_of(ps.stdout, std.sys.Process.pid().to_u64())
-    e.pid = found.0
-    e.tty = found.1
+    let name: [u8; 32] = [0; 32]
+    let pid = Native.terminal(mut name)
+    if pid > 0 {
+        e.pid = pid.to_u64()
+        let n: u64 = 0
+        while n < 32 && name[n] != 0 { n += 1 }
+        e.tty = std.text.from_utf8_slice(name[0..n]) ?? ""
+    }
     std.sys.Stdio.write_out(decision(send(e, e.answerable)?))?
 }

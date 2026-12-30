@@ -1,0 +1,397 @@
+/// How the notch looks. The body is pure black so it joins the camera housing, and every colour is a
+/// reflection off a coated lens: the window in use lends its own colour to whatever is working, amber needs you, teal is done, coral failed.
+namespace notch
+
+const TEXT: ui.Color = ui.Color.from_rgb(0xF6F4F1, 1.0)
+// These lie over tinted glass, so they are shades of white rather than fixed greys.
+const DIM: ui.Color = ui.Color.from_rgb(0xFFFFFF, 0.5)
+const FAINT: ui.Color = ui.Color.from_rgb(0xFFFFFF, 0.2)
+const RAISED: ui.Color = ui.Color.from_rgb(0xFFFFFF, 0.045)
+const LIT: ui.Color = ui.Color.from_rgb(0xFFFFFF, 0.09)
+const AMBER: ui.Color = ui.Color.from_rgb(0xFFB656, 1.0)
+const TEAL: ui.Color = ui.Color.from_rgb(0x4FE3B8, 1.0)
+const CORAL: ui.Color = ui.Color.from_rgb(0xFF7272, 1.0)
+
+/// The curve that joins the body to the top of the screen, on each side.
+const SHOULDER: f32 = 10.0
+const PANEL_W: f32 = 640.0
+const PANEL_H: f32 = 264.0
+const PAD: f32 = 20.0
+const INNER_W: f32 = 600.0
+const INNER_H: f32 = 200.0
+const ROW_H: f32 = 50.0
+
+const REGULAR: u8 = 16
+const MEDIUM: u8 = 17
+const SEMIBOLD: u8 = 18
+const MONO: u8 = 19
+const GLYPHS: u64 = 4
+
+const MORPH: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.42, bounce: 0.14 }
+    exit: motion.Spring { duration: 0.32, bounce: 0.0 }
+}
+
+enum Glyph { Ready, Working, Waiting, Done, Failed }
+
+fn glyph_of(s: notch.board.Session) -> Glyph {
+    match s.status {
+        .Working => .Working
+        .Waiting => .Waiting
+        .Failed => .Failed
+        .Done => if s.asked_at == 0 { .Ready } else { .Done }
+    }
+}
+
+fn font(size: f32, face: u8) -> ui.Font { ui.Font.sized(size, face) }
+
+fn say(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color, f: ui.Font) {
+    let st = v.style(ui.Style { color: .Some(color), font: f })
+    v.text(key, text, st)
+}
+
+fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
+
+fn ink(width: f32, color: ui.Color) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { width, ink: color, caps: ui.CAP_ROUND }
+}
+
+/// Status as a shape as well as a colour, so it reads without telling the colours apart. When `lit`,
+/// the system draws the moving part.
+fn draw_glyph(mut v: ui.View<Msg>, key: str, g: Glyph, accent: ui.Color, lit: bool = false) {
+    v.canvas(key, ui.Size.new(14.0, 14.0)) { mut c, _ =>
+        let o = c.bounds
+        let mid = pt(o.x + 7.0, o.y + 7.0)
+        match g {
+            .Ready => c.arc(mid, 4.5, 0.0, motion.TAU, ink(1.5, DIM.with_alpha(0.7)))
+            .Working => {
+                c.arc(mid, 5.0, 0.0, motion.TAU, ink(1.8, accent.with_alpha(0.22)))
+                if !lit { c.arc(mid, 5.0, 0.0, 1.9, ui.canvas.StrokeStyle { drift: .Spin { rad_per_s: 4.5 }, ..ink(1.8, accent) }) }
+            }
+            .Waiting => {
+                c.arc(mid, 1.6, 0.0, motion.TAU, ink(3.4, AMBER))
+                if !lit { c.arc(mid, 5.8, 0.0, motion.TAU, ui.canvas.StrokeStyle { drift: .Breathe { period_ns: 1_400_000_000, low: 0.1 }, ..ink(1.4, AMBER) }) }
+            }
+            .Done => {
+                c.line(pt(o.x + 2.8, o.y + 7.6), pt(o.x + 5.8, o.y + 10.6), ink(1.9, TEAL))
+                c.line(pt(o.x + 5.8, o.y + 10.6), pt(o.x + 11.4, o.y + 4.2), ink(1.9, TEAL))
+            }
+            .Failed => {
+                c.line(pt(o.x + 3.6, o.y + 3.6), pt(o.x + 10.4, o.y + 10.4), ink(1.9, CORAL))
+                c.line(pt(o.x + 10.4, o.y + 3.6), pt(o.x + 3.6, o.y + 10.4), ink(1.9, CORAL))
+            }
+        }
+    }
+}
+
+/// The black outside a quarter circle: what makes the body look poured from the screen's edge.
+fn draw_shoulder(mut v: ui.View<Msg>, key: str, left: bool, size: f32) {
+    if size < 0.5 { return }
+    v.canvas(key, ui.Size.new(size, size)) { mut c, _ =>
+        let o = c.bounds
+        let black = ui.Color.from_rgb(0x000000, 1.0)
+        let inner = if left { o.x + o.w } else { o.x }
+        let away: f32 = if left { -1.0 } else { 1.0 }
+        let center = pt(inner + away * size, o.y + size)
+        let corner = pt(inner, o.y)
+        let steps: f32 = 14.0
+        for i in 0..14u64 {
+            let a = i.to_f32() / steps * motion.TAU / 4.0
+            let b = (i + 1).to_f32() / steps * motion.TAU / 4.0
+            let p = pt(center.x - away * a.sin() * size, center.y - a.cos() * size)
+            let q = pt(center.x - away * b.sin() * size, center.y - b.cos() * size)
+            c.tri_solid(corner, p, q, black, 0)
+        }
+    }
+}
+
+/// The light on the notch's lip: it travels while agents work, breathes while one waits for you, and
+/// holds still while there is news.
+fn draw_lip(s: State, accent: ui.Color, w: f32, h: f32, mut v: ui.View<Msg>) {
+    let waiting = s.board.requests.len() > 0 || s.board.count(.Waiting) > 0
+    let news = s.view() is .Alert
+    if s.view() is .Panel || s.view() is .Request || s.lit && !news { return }
+    if !waiting && !news && s.board.count(.Working) == 0 { return }
+    v.canvas("lip", ui.Size.new(w, h)) { mut c, _ =>
+        let o = c.bounds
+        let y = o.y + h - 1.0
+        let a = pt(o.x + 34.0, y)
+        let b = pt(o.x + w - 34.0, y)
+        let color = if news { if s.board.alert_failed { CORAL } else { TEAL } } else if waiting { AMBER } else { accent }
+        let drift: ui.canvas.Drift = if news { .Still }
+            else if waiting { .Breathe { period_ns: 1_800_000_000, low: 0.25 } }
+            else { .Slide { period_ns: 2_600_000_000 } }
+        let end: f32 = if news || waiting { 1.0 } else { 0.42 }
+        let tail: f32 = if news || waiting { 0.0 } else { w * 0.34 }
+        c.line(a, b, ui.canvas.StrokeStyle { s1: end, tail_feather_px: tail, drift, ..ink(1.5, color) })
+    }
+}
+
+fn draw_art(s: State, mut v: ui.View<Msg>, size: f32, radius: f32) {
+    let st = v.style(ui.Style { radius, corners: .Squircle, clip_children: true, bg: .Some(LIT) })
+    v.stack("art", ui.Box { w: .Fixed(size), h: .Fixed(size), style: st }) { mut v =>
+        if s.art.is_none() {
+            v.icon("note", "music.note", ui.Size.new(size, size), ui.IconSpec { pt_size: size * 0.4, tint: .Color(DIM) })
+        } else {
+            v.image("cover", ui.Size.new(size, size), s.art)
+        }
+    }
+}
+
+/// A button drawn as a symbol; `label` is what VoiceOver reads.
+fn symbol(mut v: ui.View<Msg>, key: str, label: str, name: str, box: f32, size: f32, color: ui.Color, move msg: Msg) {
+    let hit = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), font: font(1.0, REGULAR), radius: box / 3.0, corners: .Squircle, hover_bg: .Some(LIT), pressed_bg: .Some(RAISED) })
+    v.stack(key, ui.Box { w: .Fixed(box), h: .Fixed(box) }) { mut v =>
+        v.button_box("hit", label, .Fixed(box), .Fixed(box), hit, move msg)
+        v.icon("i", name, ui.Size.new(box, box), ui.IconSpec { pt_size: size, weight: 2, tint: .Color(color) })
+    }
+}
+
+/// Level with the camera. Closed, it is one mark per session and the cover of what is playing; open,
+/// it holds the tabs.
+fn draw_strip(s: State, accent: ui.Color, w: f32, mut v: ui.View<Msg>) {
+    let open = s.view() is .Panel
+    let h = if open { 44.0 } else { s.notch_h + 6.0 }
+    v.row("strip", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, pad: ui.Insets.xy(if open { 14.0 } else { 16.0 }, 0.0) }) { mut v =>
+        if open {
+            v.row("tabs", ui.Box { w: .Hug, align: .Center, gap: 4.0 }) { mut v =>
+                symbol(mut v, "agents", "Agents", "terminal.fill", 32.0, 13.0, if s.tab is .Agents { accent } else { FAINT }, .Open(.Agents))
+                symbol(mut v, "music", "Music", "music.note", 32.0, 14.0, if s.tab is .Music { accent } else { FAINT }, .Open(.Music))
+                symbol(mut v, "today", "Today", "calendar", 32.0, 14.0, if s.tab is .Today { accent } else { FAINT }, .Open(.Today))
+            }
+            v.space()
+            symbol(mut v, "quit", "Quit Notch", "power", 32.0, 12.0, FAINT, .Quit)
+        } else {
+            v.row("marks", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                let n = s.board.sessions.len()
+                for i in 0..std.num.min(n, GLYPHS) { draw_glyph(mut v, "g$i", glyph_of(s.board.sessions[i]), accent, s.lit) }
+                if n > GLYPHS { say(mut v, "more", "+${n - GLYPHS}", DIM, font(12.0, SEMIBOLD)) }
+            }
+            v.space()
+            if s.track.playing { draw_art(s, mut v, 24.0, 6.0) }
+        }
+    }
+}
+
+fn draw_alert(s: State, accent: ui.Color, w: f32, mut v: ui.View<Msg>) {
+    v.row("alert", ui.Box { w: .Fixed(w), h: .Fixed(38.0), align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+        if !s.board.alert_tty.is_empty() { v.on_click(.Show(s.board.alert_tty.clone())) }
+        draw_glyph(mut v, "g", if s.board.alert_failed { .Failed } else if s.board.alert.ends_with("Terminal") { .Waiting } else { .Done }, accent)
+        say(mut v, "a", notch.board.clip(s.board.alert, 46), TEXT, font(13.0, MEDIUM))
+    }
+}
+
+const CODE_LINE: f32 = 19.0
+const CODE_COLUMNS: u64 = 72
+
+/// Lines `text` takes in the request card once wrapped.
+fn wrapped_lines(text: str) -> u64 {
+    let n: u64 = 0
+    for line in text.lines() { n += std.num.max(1, (line.len() + CODE_COLUMNS - 1) / CODE_COLUMNS) }
+    std.num.max(n, 1)
+}
+
+fn code_height(r: notch.board.Request) -> f32 {
+    std.num.min(wrapped_lines(r.detail), 9).to_f32() * CODE_LINE + 24.0
+}
+
+fn request_height(r: notch.board.Request) -> f32 { 38.0 + code_height(r) + 12.0 + 38.0 + 16.0 }
+
+fn draw_request(s: State, r: notch.board.Request, mut v: ui.View<Msg>) {
+    let more = s.board.requests.len() - 1
+    let wants = if r.tool == "Bash" { "run a command" } else if r.tool == "Edit" { "edit a file" }
+        else if r.tool == "Write" { "write a file" } else { "use ${notch.board.clip(r.tool, 26)}" }
+    v.row("who", ui.Box { h: .Fixed(38.0), align: .Center, gap: 5.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+        say(mut v, "p", notch.board.clip(r.project, 22), TEXT, font(15.0, SEMIBOLD))
+        say(mut v, "w", "wants to $wants", DIM, font(15.0, REGULAR))
+        v.space()
+        if more > 0 { say(mut v, "q", "$more more", AMBER, font(12.0, MEDIUM)) }
+    }
+    // Dark whatever is behind the glass: this is the text being approved.
+    let card = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.72)), radius: 12.0, corners: .Squircle, clip_children: true })
+    v.scroll("cmd", ui.Box { h: .Fixed(code_height(r)), style: card, pad: ui.Insets.xy(14.0, 12.0) }) { mut v =>
+        let mono = ui.Font { line_height: CODE_LINE, trim_line_height: false, ..font(13.0, MONO) }
+        let changes = r.tool == "Edit" || r.tool == "Write"
+        let lines = r.detail.lines()
+        if changes && lines.len() <= 60 {
+            for i in 0..lines.len() {
+                let color = if lines[i].starts_with("+ ") { TEAL } else if lines[i].starts_with("- ") { CORAL } else { TEXT }
+                let st = v.style(ui.Style { color: .Some(color), font: mono })
+                v.text_box("l$i", lines[i], .Fill, .Hug, st)
+            }
+        } else {
+            let st = v.style(ui.Style { color: .Some(TEXT), font: mono })
+            v.text_box("all", r.detail, .Fill, .Hug, st)
+        }
+    }
+    v.rect("gap", ui.Box { h: .Fixed(12.0) })
+    let label = font(14.0, SEMIBOLD)
+    let deny = v.style(ui.Style { bg: .Some(RAISED), hover_bg: .Some(LIT), color: .Some(TEXT), font: ui.Font { align: .Center, ..label }, radius: 11.0, corners: .Squircle })
+    // The button fills while it is still ignoring clicks, so the wait is something you can see.
+    let ready = std.num.min((s.now - std.num.min(s.board.front_since, s.now)).to_f32() / notch.board.ALLOW_DELAY_NS.to_f32(), 1.0)
+    let shell = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x1C4A3D, 1.0)), radius: 11.0, corners: .Squircle, clip_children: true })
+    let fill = v.style(ui.Style { bg: .Some(TEAL), radius: 11.0, corners: .Squircle })
+    let half: f32 = (INNER_W - 8.0) / 2.0
+    v.row("answer", ui.Box { h: .Fixed(38.0), gap: 8.0 }) { mut v =>
+        v.button_box("deny", "Deny", .Fixed(half), .Fixed(38.0), deny, .Deny(r.id))
+        v.stack("allow", ui.Box { w: .Fixed(half), h: .Fixed(38.0), style: shell }) { mut v =>
+            v.rect("fill", ui.Box { w: .Fixed(half * ready), h: .Fixed(38.0), style: fill })
+            let on = v.style(ui.Style {
+                color: .Some(if ready >= 1.0 { ui.Color.from_rgb(0x04211A, 1.0) } else { TEXT })
+                bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(0xFFFFFF, 0.22)), font: ui.Font { align: .Center, ..label }, radius: 11.0, corners: .Squircle
+            })
+            v.button_box("allow", "Allow", .Fixed(half), .Fixed(38.0), on, .Allow(r.id))
+        }
+    }
+}
+
+/// A quiet line for a tab with nothing in it.
+fn draw_empty(mut v: ui.View<Msg>, title: str, hint: str) {
+    v.col("empty", ui.Box { h: .Fixed(INNER_H), justify: .Center, align: .Center, gap: 4.0 }) { mut v =>
+        say(mut v, "a", title, TEXT, font(17.0, SEMIBOLD))
+        say(mut v, "b", hint, DIM, font(13.5, REGULAR))
+    }
+}
+
+fn draw_agents(s: State, accent: ui.Color, mut v: ui.View<Msg>) {
+    let n = s.board.sessions.len()
+    if n == 0 {
+        draw_empty(mut v, "No agents running", "Start Claude Code in Terminal and it shows up here.")
+        return
+    }
+    let row = v.style(ui.Style { radius: 13.0, corners: .Squircle, hover_bg: .Some(RAISED) })
+    v.scroll("sessions", ui.Box { h: .Fixed(INNER_H) }) { mut v =>
+        v.on_input_masked(ui.InputMask.of(.Wheel)) { move _e => s.wheel.store(true, .Relaxed); .Pass }
+        for i in 0..n {
+            let one = s.board.sessions[i]
+            v.row_ix(i, ui.Box { h: .Fixed(ROW_H), align: .Center, gap: 14.0, style: row, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                if !one.tty.is_empty() { v.on_click(.Show(one.tty.clone())) }
+                draw_glyph(mut v, "g", glyph_of(one), accent)
+                v.col("t", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                    say(mut v, "p", notch.board.clip(notch.board.project_of(one.cwd), 40), TEXT, font(15.0, SEMIBOLD))
+                    say(mut v, "q", if one.prompt.is_empty() { "Ready for a prompt" } else { notch.board.clip(one.prompt, 64) }, DIM, font(13.0, REGULAR))
+                }
+                let age = notch.board.duration(s.now - std.num.min(one.since, s.now))
+                let (note, color) = match one.status {
+                    .Working => (age, accent)
+                    .Waiting => ("needs you", AMBER)
+                    .Failed => ("failed", CORAL)
+                    .Done => (if one.asked_at == 0 { "" } else { "$age ago" }, DIM)
+                }
+                say(mut v, "s", note, color, ui.Font { tabular_digits: true, ..font(13.0, MEDIUM) })
+            }
+        }
+    }
+}
+
+fn clock(ms: u64) -> str {
+    let s = ms / 1000
+    let rest = s % 60
+    if rest < 10 { "${s / 60}:0$rest" } else { "${s / 60}:$rest" }
+}
+
+/// Where the song is now, carried forward from the last report.
+fn State.song_ms(s: State) -> u64 {
+    let since = if s.track.playing { (s.now - std.num.min(s.track_at, s.now)) / 1_000_000 } else { 0 }
+    std.num.min(s.track.at_ms + since, s.track.length_ms)
+}
+
+fn draw_music(s: State, mut v: ui.View<Msg>) {
+    if !s.track.running {
+        draw_empty(mut v, "Nothing playing", "Play something in Spotify and it shows up here.")
+        return
+    }
+    let text_w: f32 = INNER_W - 184.0 - 26.0
+    v.row("song", ui.Box { h: .Fixed(INNER_H), gap: 26.0, align: .Start }) { mut v =>
+        draw_art(s, mut v, 184.0, 16.0)
+        v.col("side", ui.Box { w: .Fixed(text_w), h: .Fixed(184.0) }) { mut v =>
+            v.rect("top", ui.Box { h: .Fixed(8.0) })
+            say(mut v, "title", notch.board.clip(s.track.title, 30), TEXT, font(23.0, SEMIBOLD))
+            v.rect("g1", ui.Box { h: .Fixed(5.0) })
+            say(mut v, "artist", notch.board.clip(s.track.artist, 46), DIM, font(15.0, REGULAR))
+            v.space()
+            let at = s.song_ms()
+            let done = if s.track.length_ms == 0 { 0.0 } else { at.to_f32() / s.track.length_ms.to_f32() }
+            let rail = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xFFFFFF, 0.09)), radius: 2.0, clip_children: true })
+            let fill = v.style(ui.Style { bg: .Some(s.tint), radius: 2.0 })
+            v.row("rail", ui.Box { h: .Fixed(4.0), style: rail }) { mut v =>
+                v.rect("fill", ui.Box { w: .Fixed(text_w * done), h: .Fixed(4.0), style: fill })
+            }
+            v.rect("g2", ui.Box { h: .Fixed(7.0) })
+            v.row("times", ui.Box {}) { mut v =>
+                let digits = ui.Font { tabular_digits: true, ..font(12.0, MEDIUM) }
+                say(mut v, "at", clock(at), DIM, digits)
+                v.space()
+                say(mut v, "of", clock(s.track.length_ms), DIM, digits)
+            }
+            v.rect("g3", ui.Box { h: .Fixed(4.0) })
+            v.row("controls", ui.Box { h: .Fixed(48.0), align: .Center, justify: .Center, gap: 14.0 }) { mut v =>
+                symbol(mut v, "prev", "Previous track", "backward.fill", 42.0, 18.0, TEXT, .Spotify("previous track"))
+                symbol(mut v, "play", if s.track.playing { "Pause" } else { "Play" }, if s.track.playing { "pause.fill" } else { "play.fill" }, 48.0, 26.0, TEXT, .Spotify("playpause"))
+                symbol(mut v, "next", "Next track", "forward.fill", 42.0, 18.0, TEXT, .Spotify("next track"))
+            }
+        }
+    }
+}
+
+fn channel(x: f32) -> u8 { std.num.clamp(x, 0.0, 255.0).to_u8() }
+
+/// `hue` scaled and lifted: a small `by` gives a deep background, a large `add` a bright accent.
+fn shade(hue: [f32; 3], by: f32, add: f32, alpha: f32) -> ui.Color {
+    ui.Color.srgb(channel(hue[0] * by + add), channel(hue[1] * by + add), channel(hue[2] * by + add), alpha)
+}
+
+fn draw(_w: Win, s: State, mut v: ui.View<Msg>) {
+    let size = s.size()
+    let w = v.spring("w", size.w, MORPH)
+    let h = v.spring("h", size.h, MORPH)
+    let r = v.spring("r", if s.view() is .Idle { 14.0 } else { 30.0 }, MORPH)
+    let sh = v.spring("sh", if s.view() is .Idle { SHOULDER } else { 0.0 }, MORPH)
+    // Sprung, so changing windows glides from one palette to the next.
+    let red = v.spring("red", s.hue[0], MORPH)
+    let green = v.spring("green", s.hue[1], MORPH)
+    let blue = v.spring("blue", s.hue[2], MORPH)
+    let accent = shade([red, green, blue], 0.84, 40.0, 1.0)
+    let clear = v.spring("clear", if s.glass { 1.0 } else { 0.0 }, MORPH)
+    let solid = if s.glass { 1.0 - 0.45 * std.num.clamp(clear, 0.0, 1.0) } else { 1.0 }
+    let black = ui.Color.from_rgb(0x000000, 1.0)
+    let radii = ui.CornerRadii { bl: r, br: r }
+    let body = v.style(ui.Style { bg: .Some(if s.glass { ui.Color.clear() } else { black }), corners: .Squircle, radii: .Some(radii), clip_children: true })
+    let head = v.style(ui.Style { bg: .Some(black) })
+    let pane = v.style(ui.Style { gradient: .Some(ui.Gradient { from: black, to: shade([red, green, blue], 0.2, 0.0, solid), vertical: true }), corners: .Squircle, radii: .Some(radii) })
+    v.col("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.rect("over", ui.Box { h: .Fixed(OVER) })
+        v.row("window", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+            draw_shoulder(mut v, "left", true, sh)
+            v.stack("root", ui.Box { w: .Fixed(w), h: .Fixed(h), style: body }) { mut v =>
+                // Blood tracks the pointer only over clickable nodes, so the whole notch is one.
+                v.on_click(.Background)
+                s.pointer.store(v.hover_within(v.scope_id()), .Relaxed)
+                if s.glass {
+                    // Black beside the camera, clearing into the glass below it.
+                    v.col("pane", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+                        v.rect("head", ui.Box { h: .Fixed(s.notch_h), style: head })
+                        v.rect("glass", ui.Box { h: .Fill, style: pane })
+                    }
+                }
+                v.col("page", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+                    draw_strip(s, accent, w, mut v)
+                    let page = v.style(ui.Style { fade_enter: true })
+                    let inner = ui.Box { w: .Fixed(PANEL_W), pad: ui.Insets.xy(PAD, 0.0), style: page }
+                    match s.view() {
+                        .Idle => {}
+                        .Alert => draw_alert(s, accent, w, mut v)
+                        .Request => v.col("request", inner) { mut v => draw_request(s, s.board.requests[0], mut v) }
+                        .Panel => match s.tab {
+                            .Agents => v.col("agents", inner) { mut v => draw_agents(s, accent, mut v) }
+                            .Music => v.col("music", inner) { mut v => draw_music(s, mut v) }
+                            .Today => v.col("today", inner) { mut v => draw_empty(mut v, "Today", "Meetings and the focus timer arrive in a later step.") }
+                        }
+                    }
+                }
+                draw_lip(s, accent, w, h, mut v)
+            }
+            draw_shoulder(mut v, "right", false, sh)
+        }
+    }
+}

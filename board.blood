@@ -24,6 +24,10 @@ pub struct Session {
     pub tty: str
     pub pid: u64
     pub status: Status
+    /// The last thing you asked for, and when; empty and zero before the first prompt.
+    pub prompt: str = ""
+    pub asked_at: u64 = 0
+    pub since: u64 = 0
 }
 
 /// `id` is the helper's connection: closing it withdraws the request.
@@ -43,12 +47,13 @@ pub struct Board {
     pub alert: str = ""
     pub alert_failed: bool = false
     pub alert_until: u64 = 0
+    pub alert_tty: str = ""
 }
 
 const ALERT_NS: u64 = 4_000_000_000
 /// A request must be on screen this long before Allow counts, so a click aimed at something else
 /// (or a double click on the previous request) cannot approve it.
-const ALLOW_DELAY_NS: u64 = 600_000_000
+pub const ALLOW_DELAY_NS: u64 = 600_000_000
 
 /// The last folder of a path.
 pub fn project_of(cwd: str) -> str {
@@ -117,11 +122,13 @@ pub fn Board.apply(mut b: Board, e: Event, conn: i32, now: u64) {
     if i == b.sessions.len() {
         b.sessions.push(Session { id: e.session.clone(), cwd: "", tty: "", pid: 0, status })
     }
+    if b.sessions[i].status != status || b.sessions[i].since == 0 { b.sessions[i].since = now }
     b.sessions[i].status = status
     if !e.cwd.is_empty() { b.sessions[i].cwd = e.cwd.clone() }
     if !e.tty.is_empty() { b.sessions[i].tty = e.tty.clone() }
     if e.pid > 0 { b.sessions[i].pid = e.pid }
     let project = project_of(b.sessions[i].cwd)
+    b.alert_tty = b.sessions[i].tty.clone()
     if e.kind == "PermissionRequest" {
         if e.answerable {
             if b.requests.len() == 0 { b.front_since = now }
@@ -138,14 +145,24 @@ pub fn Board.apply(mut b: Board, e: Event, conn: i32, now: u64) {
         b.keep_requests(now) { r => r.session != e.session || r.tool != e.tool || r.detail != e.detail }
         for r in b.requests { if r.session == e.session { b.sessions[i].status = .Waiting } }
     } else if e.kind == "UserPromptSubmit" {
+        b.sessions[i].prompt = e.detail.clone()
+        b.sessions[i].asked_at = now
+        b.sessions[i].since = now
         b.keep_requests(now) { r => r.session != e.session }
     } else if e.kind == "Stop" || e.kind == "StopFailure" {
         // The turn is over, so nothing it asked for can still be open.
         b.keep_requests(now) { r => r.session != e.session }
         b.alert_failed = e.kind == "StopFailure"
-        b.alert = if b.alert_failed { "$project failed" } else { "$project is done" }
+        let took = if b.sessions[i].asked_at > 0 { " after ${duration(now - b.sessions[i].asked_at)}" } else { "" }
+        b.alert = if b.alert_failed { "$project stopped with an error$took" } else { "$project finished$took" }
         b.alert_until = now + ALERT_NS
     }
+}
+
+/// A length of time at a glance: `8s`, `3m 12s`, `2h 5m`.
+pub fn duration(ns: u64) -> str {
+    let s = ns / 1_000_000_000
+    if s < 60 { "${s}s" } else if s < 3600 { "${s / 60}m ${s % 60}s" } else { "${s / 3600}h ${s % 3600 / 60}m" }
 }
 
 /// At most `n` characters of `s` on one line.

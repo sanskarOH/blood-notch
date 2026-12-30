@@ -6,9 +6,16 @@ test "a Bash request carries its exact command" {
     assert e.answerable && e.session == "s" && e.cwd == "/w"
 }
 
-test "other tools show their whole input" {
+test "an edit reads as a change, and an unknown field shows everything" {
+    let e = notch.hook.parse("{\"session_id\":\"s\",\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"/a.ts\",\"old_string\":\"x\\ny\",\"new_string\":\"z\",\"replace_all\":true}}")?
+    assert e.detail == "/a.ts (every match)\n- x\n- y\n+ z"
+    let odd = notch.hook.parse("{\"session_id\":\"s\",\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/a\",\"content\":\"c\",\"mode\":\"777\"}}")?
+    assert odd.detail.contains("777")
+}
+
+test "a new file shows its whole content" {
     let e = notch.hook.parse("{\"session_id\":\"s\",\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/a\",\"content\":\"x\"}}")?
-    assert e.answerable && e.detail.contains("/a") && e.detail.contains("content")
+    assert e.answerable && e.detail == "/a\n+ x"
 }
 
 test "questions, plans, oversized and empty requests stay in the terminal" {
@@ -28,9 +35,3 @@ test "only a clear answer becomes a decision" {
     assert notch.hook.decision("allowed") == ""
 }
 
-test "the terminal is found through parent processes" {
-    let ps = "  10     1 ??\n  20    10 ttys003\n  30    20 ??\n  40    30 ??\n"
-    assert notch.hook.terminal_of(ps, 40) == (20, "ttys003")
-    assert notch.hook.terminal_of(ps, 10) == (0, "")
-    assert notch.hook.terminal_of(ps, 99) == (0, "")
-}

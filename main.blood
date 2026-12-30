@@ -1,14 +1,15 @@
 /// A Mac notch that shows Claude Code sessions and answers their permission requests.
 ///   notch           the app
 ///   notch hook      called by Claude Code's hooks
-///   notch spotify   started by the app; reports the current track every two seconds
+///   notch spotify   started when Spotify says something changed; reports the track once
 namespace notch
 
 @derive(Copy, Eq) enum Win { Notch }
+@derive(Copy, Eq) enum Tab { Agents, Music, Today }
 
 enum Msg {
     Connect, Read(i32), Tick
-    Allow(i32), Deny(i32), Show(str), Spotify(str), Quit
+    Open(Tab), Allow(i32), Deny(i32), Show(str), Spotify(str), Quit
     /// A click on empty notch: nothing to do.
     Background
 }
@@ -27,6 +28,27 @@ struct State {
     notch_x: f32 = 663.5
     notch_w: f32 = 185.0
     notch_h: f32 = 32.0
+    /// When the pointer arrived, so that crossing the notch on the way elsewhere does not open it.
+    entered: u64 = 0
+    /// The body's resting size, the one it is leaving, and when it will have arrived.
+    rest: ui.Size = ui.Size.new(185.0, 32.0)
+    from: ui.Size = ui.Size.new(185.0, 32.0)
+    moving_until: u64 = 0
+    art: ui.ImageId = ui.ImageId.none()
+    art_of: str = ""
+    tint: ui.Color = ui.Color.srgb(230, 228, 224, 1.0)
+    track_at: u64 = 0
+    tab: Tab = .Agents
+    /// The colour of the window in use, which the palette follows.
+    hue: [f32; 3] = [160.0, 140.0, 255.0]
+    /// Whether the window is exactly the body, and whether the glass behind it is on.
+    exact: Atomic<bool>
+    glass: bool = false
+    /// The strip is at rest, so the system draws its moving lights and the app can sleep.
+    lit: bool = false
+    /// The list was scrolled since the loop last looked, and until when to draw at full speed.
+    wheel: Atomic<bool>
+    fast_until: u64 = 0
     /// The window width last placed on the notch, and the one `shell` last asked for. See `shell`.
     settled: u32 = 0
     asked: Atomic<u32>
@@ -34,173 +56,113 @@ struct State {
 
 /// Blood refuses to move a window that reaches less than 24 points below the menu bar.
 const MOVABLE_H: f32 = 64.0
+/// How far the window reaches above the screen, which hides the rounded top corners of the glass.
+const OVER: f32 = 30.0
+const MOVE_NS: u64 = 520_000_000
+const DWELL_NS: u64 = 110_000_000
 
 @derive(Copy)
-enum View { Idle, Alert, Request, List }
+enum View { Idle, Alert, Request, Panel }
 
-const WING: f32 = 104.0
-const PANEL_W: f32 = 480.0
+/// Whether the request on screen is still too new to allow.
+fn State.arming(s: State) -> bool {
+    s.board.requests.len() > 0 && !s.board.can_allow(s.board.requests[0].id, s.now)
+}
+
+/// Glass covers the whole window, so it waits until the window fits the body.
+fn State.wants_glass(s: State) -> bool { !(s.view() is .Idle) && s.now >= s.moving_until }
+
+fn State.moving_marks(s: State) -> bool { s.board.count(.Working) + s.board.count(.Waiting) > 0 }
+
+/// What the system should animate, laid out as `notch_lights` reads it.
+fn State.lights(s: State) -> [f32; 15] {
+    let v: [f32; 15] = [0.0; 15]
+    if !s.lit { return v }
+    let win = s.window()
+    v[0] = (win.w - s.rest.w) / 2.0
+    v[1] = OVER
+    v[2] = s.rest.w
+    v[3] = s.rest.h
+    v[4] = OVER + (s.notch_h + 6.0) / 2.0
+    for k in 0..3u64 { v[5 + k] = (s.hue[k] * 0.84 + 40.0) / 255.0 }
+    if s.view() is .Idle { v[8] = if s.board.count(.Waiting) > 0 { 2.0 } else { 1.0 } }
+    for i in 0..std.num.min(s.board.sessions.len(), GLYPHS) {
+        v[9 + i] = match s.board.sessions[i].status { .Working => 1.0, .Waiting => 2.0, .Done => 0.0, .Failed => 0.0 }
+    }
+    v
+}
 
 fn State.view(s: State) -> View {
     if s.board.requests.len() > 0 { .Request }
-    else if s.hover { .List }
+    else if s.hover { .Panel }
     else if s.now < s.board.alert_until { .Alert }
     else { .Idle }
 }
 
+/// How far the closed notch reaches past the camera on each side: enough for its marks.
+fn State.wing(s: State) -> f32 {
+    let n = std.num.min(s.board.sessions.len(), GLYPHS)
+    if n == 0 && !s.track.playing { return 0.0 }
+    let more: f32 = if s.board.sessions.len() > GLYPHS { 24.0 } else { 0.0 }
+    std.num.max(28.0 + n.to_f32() * 22.0 + more, 64.0)
+}
+
+/// The size of the black body at rest.
 fn State.size(s: State) -> ui.Size {
-    let quiet = s.board.sessions.len() == 0 && !s.track.playing
+    let closed = ui.Size.new(s.notch_w + 2.0 * s.wing(), s.notch_h + if s.wing() > 0.0 { 6.0 } else { 0.0 })
     match s.view() {
-        .Idle => ui.Size.new(if quiet { s.notch_w } else { s.notch_w + 2.0 * WING }, s.notch_h)
-        .Alert => ui.Size.new(s.notch_w + 2.0 * WING, s.notch_h + 34.0)
-        .Request => ui.Size.new(PANEL_W, s.notch_h + 200.0)
-        .List => {
-            let rows = std.num.min(std.num.max(s.board.sessions.len(), 1), 6)
-            ui.Size.new(PANEL_W, s.notch_h + 50.0 + rows.to_f32() * 34.0)
-        }
+        .Idle => closed
+        .Alert => ui.Size.new(std.num.max(closed.w, 440.0), s.notch_h + 52.0)
+        .Request => ui.Size.new(PANEL_W, s.notch_h + 12.0 + request_height(s.board.requests[0]))
+        .Panel => ui.Size.new(PANEL_W, PANEL_H)
     }
 }
 
+/// The window: the body and its shoulders and, while the body moves, room for both of its sizes.
+fn State.window(s: State) -> ui.Size {
+    let t = s.size()
+    let moving = s.now < s.moving_until
+    ui.Size.new(
+        (if moving { std.num.max(t.w, s.from.w) + 24.0 } else { t.w }) + if moving || s.view() is .Idle { 2.0 * SHOULDER } else { 0.0 }
+        (if moving { std.num.max(t.h, s.from.h) + 12.0 } else { t.h })
+    )
+}
+
+/// Starts a move when the resting size has changed since the last look.
+fn State.follow(mut s: State) {
+    let t = s.size()
+    if t == s.rest { return }
+    let moving = s.now < s.moving_until
+    s.from = if moving { ui.Size.new(std.num.max(s.from.w, s.rest.w), std.num.max(s.from.h, s.rest.h)) } else { s.rest }
+    s.rest = t
+    s.moving_until = s.now + MOVE_NS
+}
+
 fn shell(s: State, mut sh: ui.app.Shell<Win, Msg>) {
-    let size = s.size()
+    let size = s.window()
     // Resizing keeps the top edge, so a strip too short to move is placed tall and then shortened.
     // `draw` leaves the extra height transparent.
     let h = if s.settled == size.w.to_u32() { size.h } else { std.num.max(size.h, MOVABLE_H) }
     s.asked.store(size.w.to_u32(), .Relaxed)
-    if s.settled != size.w.to_u32() { sh.frame() }
+    s.exact.store(s.now >= s.moving_until, .Relaxed)
+    if s.settled != size.w.to_u32() || s.now < s.moving_until || s.arming() || s.wants_glass() != s.glass || s.moving_marks() && !s.lit && !(s.view() is .Panel) || s.entered > 0 && !s.hover { sh.frame() }
     sh.window_with(.Notch, "Notch", ui.app.WindowSpec {
         kind: .OverlayHud {
             // Any lower and the menu bar takes the pointer, so hovering the strip does nothing.
             level: .PopUp
-            size: ui.Size.new(size.w, h)
+            size: ui.Size.new(size.w, h + OVER)
             origin: .Some(ui.app.Point {
                 x: s.notch_x + (s.notch_w - size.w) / 2.0
                 y: s.screen.y + s.screen.h - h
             })
         }
     })
-    sh.every("tick", std.time.millis(1000), .Tick)
+    // Ages and an alert's end need the time; otherwise only closed sessions are looked for.
+    let v = s.view()
+    if v is .Panel || v is .Alert { sh.every("second", std.time.millis(1000), .Tick) }
+    else if s.board.sessions.len() > 0 { sh.every("slow", std.time.millis(5000), .Tick) }
     sh.fd(s.listener, .Connect)
     for fd in s.conns.keys_view() { sh.fd(fd, .Read(fd)) }
-}
-
-fn color(status: notch.board.Status) -> ui.Color {
-    match status {
-        .Working => ui.Color.from_rgb(0x4C9DFF, 1.0)
-        .Waiting => ui.Color.from_rgb(0xFFB224, 1.0)
-        .Done => ui.Color.from_rgb(0x46C26B, 1.0)
-        .Failed => ui.Color.from_rgb(0xFF5C5C, 1.0)
-    }
-}
-
-fn word(status: notch.board.Status) -> str {
-    match status { .Working => "working", .Waiting => "waiting", .Done => "done", .Failed => "failed" }
-}
-
-fn dot(mut v: ui.View<Msg>, c: ui.Color) {
-    let st = v.style(ui.Style { bg: .Some(c), radius: 4.0 })
-    v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: st })
-}
-
-/// The strip level with the camera: sessions on the left, music on the right, nothing between.
-fn draw_strip(s: State, mut v: ui.View<Msg>) {
-    let small = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xF2F2F2, 1.0)), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
-    v.row("strip", ui.Box { h: .Fixed(s.notch_h), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        v.row("left", ui.Box { w: .Fixed(WING - 14.0), align: .Center, gap: 6.0 }) { mut v =>
-            let waiting = s.board.count(.Waiting)
-            let working = s.board.count(.Working)
-            if waiting > 0 {
-                dot(mut v, color(.Waiting))
-                v.text("n", "$waiting waiting", small)
-            } else if working > 0 {
-                dot(mut v, color(.Working))
-                v.text("n", "$working working", small)
-            } else if s.board.sessions.len() > 0 {
-                dot(mut v, color(if s.board.count(.Failed) > 0 { .Failed } else { .Done }))
-                v.text("n", "${s.board.sessions.len()} idle", small)
-            }
-        }
-        v.space()
-        v.row("right", ui.Box { w: .Fixed(WING - 14.0), align: .Center, justify: .End }) { mut v =>
-            if s.track.running && s.track.playing { v.text("t", "♫ ${notch.board.clip(s.track.title, 10)}", small) }
-        }
-    }
-}
-
-fn draw_request(r: notch.board.Request, more: u64, mut v: ui.View<Msg>) {
-    let title = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xF2F2F2, 1.0)), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
-    let code = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xE6E6E6, 1.0)), font: ui.Font.sized(12.0, ui.FACE_MONO) })
-    let card = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x1C1C1E, 1.0)), radius: 8.0, clip_children: true })
-    // The kit's primary button is red, which reads as a warning here.
-    let allow = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x23803F, 1.0)), hover_bg: .Some(ui.Color.from_rgb(0x2B994C, 1.0))
-        color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)), radius: 6.0, pad: ui.Insets.xy(13.0, 8.0)
-        font: ui.Font.sized(13.0, ui.FACE_MEDIUM)
-    })
-    let queue = if more > 0 { "  (+$more more)" } else { "" }
-    v.text("who", "${notch.board.clip(r.project, 24)} wants to use ${notch.board.clip(r.tool, 24)}$queue", title)
-    v.scroll("cmd", ui.Box { h: .Fixed(104.0), style: card, pad: ui.Insets.all(10.0) }) { mut v =>
-        v.text_box("detail", r.detail, .Fill, .Hug, code)
-    }
-    v.row("answer", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-        ui.kit.button(mut v, "deny", "Deny", ui.kit.ButtonStyle { kind: .Danger }, .Dark, .Deny(r.id))
-        v.button_styled("allow", "Allow", allow, .Allow(r.id))
-    }
-}
-
-fn draw_list(s: State, mut v: ui.View<Msg>) {
-    let name = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xF2F2F2, 1.0)), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
-    let muted = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x9A9AA0, 1.0)), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
-    let item = v.style(ui.Style { radius: 6.0, hover_bg: .Some(ui.Color.from_rgb(0x2A2A2D, 1.0)) })
-    v.scroll("sessions", ui.Box { h: .Fill }) { mut v =>
-        if s.board.sessions.len() == 0 { v.text("none", "No Claude Code sessions yet", muted) }
-        for i in 0..s.board.sessions.len() {
-            let one = s.board.sessions[i]
-            v.row_ix(i, ui.Box { h: .Fixed(34.0), align: .Center, gap: 8.0, style: item, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-                if !one.tty.is_empty() { v.on_click(.Show(one.tty.clone())) }
-                dot(mut v, color(one.status))
-                v.text("p", notch.board.clip(notch.board.project_of(one.cwd), 36), name)
-                v.space()
-                v.text("s", word(one.status), muted)
-            }
-        }
-    }
-    v.row("foot", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-        if s.track.running {
-            v.text("song", notch.board.clip(s.track.title, 34), muted)
-            v.space()
-            ui.kit.button(mut v, "prev", "Prev", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Spotify("previous track"))
-            ui.kit.button(mut v, "play", if s.track.playing { "Pause" } else { "Play" }, ui.kit.ButtonStyle { size: .Sm }, .Dark, .Spotify("playpause"))
-            ui.kit.button(mut v, "next", "Next", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Spotify("next track"))
-        } else { v.space() }
-        ui.kit.button(mut v, "quit", "Quit", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Quit)
-    }
-}
-
-fn draw(_w: Win, s: State, mut v: ui.View<Msg>) {
-    let root = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x000000, 1.0))
-        radii: .Some(ui.CornerRadii { bl: 14.0, br: 14.0 }), clip_children: true
-    })
-    v.col("root", ui.Box { h: .Fixed(s.size().h), style: root }) { mut v =>
-        // Blood tracks the pointer only over clickable nodes, so the whole notch is one.
-        v.on_click(.Background)
-        s.pointer.store(v.hover_within(v.scope_id()), .Relaxed)
-        draw_strip(s, mut v)
-        match s.view() {
-            .Idle => {}
-            .Alert => {
-                let st = v.style(ui.Style { color: .Some(color(if s.board.alert_failed { .Failed } else { .Done })), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
-                v.row("alert", ui.Box { justify: .Center, pad: ui.Insets.xy(12.0, 6.0) }) { mut v =>
-                    v.text("a", notch.board.clip(s.board.alert, 48), st)
-                }
-            }
-            .Request => v.col("body", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.xy(14.0, 6.0) }) { mut v =>
-                draw_request(s.board.requests[0], s.board.requests.len() - 1, mut v)
-            }
-            .List => v.col("body", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.xy(10.0, 6.0) }) { mut v => draw_list(s, mut v) }
-        }
-    }
 }
 
 fn State.drop_conn(mut s: State, fd: i32) needs { std.sys.Net } {
@@ -229,7 +191,11 @@ fn State.read(mut s: State, fd: i32) needs { std.sys.Net } {
     if !text.ends_with("\n") { return }
     s.conns.insert(fd, std.bytes.Bytes.new())
     let e = std.json.decode<notch.board.Event>(text.trim()) catch { std.json.Bad { .. } => { s.drop_conn(fd); return } }
-    if e.kind == "spotify" { s.track = notch.mac.parse_track(e.detail) }
+    if e.kind == "spotify" { s.track = notch.mac.parse_track(e.detail); s.track_at = s.now }
+    else if e.kind == "colour" {
+        let c = [std.num.parse_u64(l) ?? 160 for l in e.detail.lines()]
+        if c.len() == 3 { s.hue = [c[0].to_f32(), c[1].to_f32(), c[2].to_f32()]; s.fast_until = s.now + MOVE_NS }
+    }
     else {
         let before = [r.id for r in s.board.requests]
         s.board.apply(e, fd, s.now)
@@ -268,11 +234,13 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Unix,
             if verb == "playpause" { s.track.playing = !s.track.playing }
         }
         .Quit => cmds.quit()
+        .Open(tab) => s.tab = tab
         .Background => {}
     }
 }
 
-fn app() -> u8 needs { std.sys.Host, ui.WindowHost } fails { std.sys.IoError } {
+fn app() -> u8 needs { std.sys.Host, ui.WindowHost, notch.hook.Native } fails { std.sys.IoError } {
+    let program = std.sys.Process.self_path()?
     let dir = notch.hook.socket_dir()
     let path = notch.hook.socket_path()
     let other: Option<i32> = try { std.os.into_raw(std.sys.Unix.connect(path)?) }
@@ -284,18 +252,44 @@ fn app() -> u8 needs { std.sys.Host, ui.WindowHost } fails { std.sys.IoError } {
     if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 0o700)? }
     let _ = try std.sys.Fs.remove(path)
     let listener = std.os.into_raw(std.sys.Unix.listen_with_mode(path, 64, 0o600)?)
-    notch.mac.start(std.sys.Process.self_path()?, ["spotify"])
+    notch.hook.Native.prepare()
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
+    let own = std.path.parent(std.path.parent(std.sys.Process.self_path()?) ?? "") ?? ""
+    let fonts = ui.app.FontSet.new()
+    fonts.add(REGULAR, "$own/Resources/fonts/HankenGrotesk-400.ttf")
+    fonts.add(MEDIUM, "$own/Resources/fonts/HankenGrotesk-500.ttf")
+    fonts.add(SEMIBOLD, "$own/Resources/fonts/HankenGrotesk-600.ttf")
+    fonts.add(MONO, "$own/Resources/fonts/GeistMono-400.ttf")
+    r.set_fonts(move fonts)
     let s = State {
         board: notch.board.Board {}, track: notch.mac.Track {}, listener
-        conns: Map.new(), now: std.sys.Clock.now(), pointer: Atomic.new(false), asked: Atomic.new(0)
+        conns: Map.new(), now: std.sys.Clock.now(), pointer: Atomic.new(false), asked: Atomic.new(0), exact: Atomic.new(false), wheel: Atomic.new(false)
     }
+    let watching = false
     while r.next(mut s, shell, draw, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {
         s.now = std.sys.Clock.now()
-        s.hover = s.pointer.load(.Relaxed)
+        if s.pointer.load(.Relaxed) { if s.entered == 0 { s.entered = s.now } } else { s.entered = 0 }
+        let was = s.hover
+        s.hover = s.entered > 0 && s.now >= s.entered + DWELL_NS
+        // Seeking in Spotify sends no event, so the song is read again as the panel opens.
+        if s.hover && !was { notch.mac.start(program, ["spotify"]) }
+        s.follow()
         s.settled = s.asked.load(.Relaxed)
+        let cover = if s.track.art != s.art_of { load_art(s.track.art) } else { Option<notch.mac.Picture>.None }
+        let glass = s.wants_glass() && s.exact.load(.Relaxed)
         let _ = r.with_window(.Notch) { mut w =>
+            if glass != s.glass {
+                w.set_glass(if glass { ui.GlassKnobs.glass(.Regular, 30.0) } else { ui.GlassKnobs.off() })
+                s.glass = glass
+            }
+            if s.track.art != s.art_of {
+                if !s.art.is_none() { w.release_image(s.art) }
+                s.art = if cover is .Some(p) { w.upload_image(p.rgba.view_of(), p.w, p.h) } else { ui.ImageId.none() }
+                s.art_of = s.track.art.clone()
+                let (r8, g8, b8) = if cover is .Some(p) { notch.mac.tint_of(p) } else { (230u8, 228u8, 224u8) }
+                s.tint = ui.Color.srgb(r8, g8, b8, 1.0)
+            }
             if w.window_display() is .Some(m) {
                 if s.screen != m.frame_rect() { s.settled = 0 }
                 s.screen = m.frame_rect()
@@ -308,23 +302,46 @@ fn app() -> u8 needs { std.sys.Host, ui.WindowHost } fails { std.sys.IoError } {
                 }
             }
         }
+        if !watching {
+            notch.hook.Native.watch("$path\0", "$program\0")
+            watching = true
+        }
+        let rest = s.now >= s.moving_until && s.exact.load(.Relaxed) && !(s.view() is .Panel)
+        s.lit = rest && s.moving_marks()
+        notch.hook.Native.lights(s.lights())
+        if s.wheel.swap(false, .Relaxed) { s.fast_until = s.now + 2 * MOVE_NS }
+        // The glass clears just after a move, so that counts as moving too.
+        let fast = s.now < s.moving_until + MOVE_NS || s.now < s.fast_until || s.arming()
+        notch.hook.Native.pace(if fast { 1 } else { 0 })
     }
     let _ = try std.sys.Fs.remove(path)
     0
 }
 
-/// Reports the track until the app goes away.
-fn watch_spotify() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
-    loop {
-        let t = notch.mac.read_track()
-        let detail = if t.running { "${if t.playing { "playing" } else { "paused" }}\n${t.title}" } else { "" }
-        let _ = notch.hook.send(notch.board.Event { kind: "spotify", detail }, false)?
-        std.sys.Clock.sleep(std.time.millis(2000))
+fn art_path() -> str needs { std.sys.Env } { "${notch.hook.socket_dir()}/cover.bmp" }
+
+/// The cover the watcher saved, if there is one for this track.
+fn load_art(art: str) -> Option<notch.mac.Picture> needs { std.sys.Env, std.sys.Fs } {
+    if art.is_empty() { return .None }
+    let bytes: Option<Vec<u8>> = try std.sys.Fs.read(art_path())
+    if bytes is .Some(b) { notch.mac.read_bmp(b) } else { .None }
+}
+
+/// Reports the track to the app, once.
+fn report_track() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
+    let detail = notch.mac.read_track()
+    let url = notch.mac.parse_track(detail).art
+    let have: Option<str> = try std.sys.Fs.read_text("${art_path()}.url")
+    if have != .Some(url.clone()) {
+        let _ = try std.sys.Fs.remove(art_path())
+        notch.mac.fetch_art(url, art_path())
+        let _ = try std.sys.Fs.write_atomic("${art_path()}.url", std.bytes.of_str(url).view_of())
     }
+    let _ = notch.hook.send(notch.board.Event { kind: "spotify", detail }, false)?
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost } {
+    provide { std.sys.Host, ui.WindowHost, notch.hook.Native } {
         std.sys.Process.ignore_sigpipe()
         let args = std.os.args()
         let mode = if args.len() > 0 { args[0].clone() } else { "" }
@@ -333,7 +350,7 @@ pub fn main() -> u8 {
             return 0
         }
         if mode == "spotify" {
-            let _: Option<()> = try watch_spotify()
+            let _: Option<()> = try report_track()
             return 0
         }
         app() catch { std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("notch: ${kind.message()}: $path"); 1 } }

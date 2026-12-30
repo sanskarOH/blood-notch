@@ -1,0 +1,265 @@
+// The parts macOS can do for the notch without waking it: looping lights drawn by the system's
+// compositor, and events in place of polling. Called on the main thread only.
+#import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
+#import <libproc.h>
+#import <objc/runtime.h>
+#import <sys/socket.h>
+#import <sys/un.h>
+
+static NSString *g_socket, *g_self;
+static CGWindowID g_seen;
+
+// Sends one event to the app the way the hook helper does, so there is a single way in.
+static void tell(NSString *kind, NSString *detail) {
+    NSData *json = [NSJSONSerialization dataWithJSONObject:@{@"kind": kind, @"detail": detail} options:0 error:nil];
+    struct sockaddr_un at = { .sun_family = AF_UNIX };
+    if (!json || strlcpy(at.sun_path, g_socket.fileSystemRepresentation, sizeof at.sun_path) >= sizeof at.sun_path) return;
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return;
+    if (connect(fd, (struct sockaddr *)&at, sizeof at) == 0) {
+        NSMutableData *line = [json mutableCopy];
+        [line appendBytes:"\n" length:1];
+        (void)write(fd, line.bytes, line.length);
+    }
+    close(fd);
+}
+
+static void read_track(void) {
+    NSTask *t = [NSTask new];
+    t.executableURL = [NSURL fileURLWithPath:g_self];
+    t.arguments = @[@"spotify"];
+    [t launchAndReturnError:nil];
+}
+
+// The strongest colour of a 48 by 48 picture, which is never written down.
+static void send_tint(CGImageRef img) {
+    enum { N = 48 };
+    static uint8_t px[N * N * 4];
+    memset(px, 0, sizeof px);
+    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef c = CGBitmapContextCreate(px, N, N, 8, N * 4, rgb, (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
+    CGColorSpaceRelease(rgb);
+    if (!c) return;
+    CGContextDrawImage(c, CGRectMake(0, 0, N, N), img);
+    CGContextRelease(c);
+    uint64_t sum[3] = {0}, total = 0;
+    for (size_t i = 0; i < sizeof px; i += 28) {
+        uint64_t hi = MAX(MAX(px[i], px[i + 1]), px[i + 2]), lo = MIN(MIN(px[i], px[i + 1]), px[i + 2]);
+        uint64_t weight = (hi - lo) * (hi - lo) / 64 + 1;
+        for (int k = 0; k < 3; k++) sum[k] += px[i + k] * weight;
+        total += weight;
+    }
+    uint64_t r = sum[0] / total, g = sum[1] / total, b = sum[2] / total, top = MAX(MAX(MAX(r, g), b), 1);
+    // Repainting for a difference nobody can see would cost more than the look did.
+    static int64_t last[3] = {-99, -99, -99};
+    int64_t now[3] = {(int64_t)(r * 235 / top), (int64_t)(g * 235 / top), (int64_t)(b * 235 / top)};
+    if (llabs(now[0] - last[0]) + llabs(now[1] - last[1]) + llabs(now[2] - last[2]) < 40) return;
+    memcpy(last, now, sizeof last);
+    tell(@"colour", [NSString stringWithFormat:@"%lld\n%lld\n%lld", now[0], now[1], now[2]]);
+}
+
+static CGWindowID front_window(void) {
+    pid_t pid = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+    NSArray *all = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, 0));
+    for (NSDictionary *w in all) {
+        NSDictionary *at = w[(id)kCGWindowBounds];
+        if ([w[(id)kCGWindowOwnerPID] intValue] == pid && [w[(id)kCGWindowLayer] intValue] == 0
+            && [at[@"Width"] doubleValue] > 200 && [at[@"Height"] doubleValue] > 150) return [w[(id)kCGWindowNumber] unsignedIntValue];
+    }
+    return 0;
+}
+
+static void look(bool again) {
+    if (!CGPreflightScreenCaptureAccess()) return;
+    CGWindowID id = front_window();
+    if (!id || (id == g_seen && !again)) return;
+    g_seen = id;
+    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES completionHandler:^(SCShareableContent *all, NSError *e) {
+        for (SCWindow *w in all.windows) {
+            if (w.windowID != id) continue;
+            SCStreamConfiguration *small = [SCStreamConfiguration new];
+            small.width = 48;
+            small.height = 48;
+            small.preservesAspectRatio = NO;
+            small.showsCursor = NO;
+            [SCScreenshotManager captureImageWithFilter:[[SCContentFilter alloc] initWithDesktopIndependentWindow:w]
+                                          configuration:small completionHandler:^(CGImageRef img, NSError *e2) {
+                if (!img) return;
+                CGImageRetain(img);
+                dispatch_async(dispatch_get_main_queue(), ^{ send_tint(img); CGImageRelease(img); });
+            }];
+        }
+    }];
+}
+
+void notch_watch(const char *socket_path, const char *self_path) {
+    g_socket = @(socket_path);
+    g_self = @(self_path);
+    NSOperationQueue *q = NSOperationQueue.mainQueue;
+    [NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.spotify.client.PlaybackStateChanged" object:nil queue:q
+                                                           usingBlock:^(NSNotification *n) { read_track(); }];
+    NSNotificationCenter *apps = NSWorkspace.sharedWorkspace.notificationCenter;
+    [apps addObserverForName:NSWorkspaceDidTerminateApplicationNotification object:nil queue:q usingBlock:^(NSNotification *n) {
+        NSRunningApplication *a = n.userInfo[NSWorkspaceApplicationKey];
+        if ([a.bundleIdentifier isEqualToString:@"com.spotify.client"]) read_track();
+    }];
+    // The new app's window is not always in front yet when the event arrives.
+    [apps addObserverForName:NSWorkspaceDidActivateApplicationNotification object:nil queue:q usingBlock:^(NSNotification *n) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ look(false); });
+    }];
+    // Tabs and pages change without an event, so the same window is looked at again now and then.
+    NSTimer *t = [NSTimer scheduledTimerWithTimeInterval:10 repeats:YES block:^(NSTimer *_) {
+        // Nobody at the keyboard: the page has not been turned.
+        if (CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType) < 12) look(true);
+    }];
+    t.tolerance = 3;
+    if (!CGPreflightScreenCaptureAccess()) CGRequestScreenCaptureAccess();
+    read_track();
+    look(true);
+}
+
+// Pace ---------------------------------------------------------------------------------------------
+
+// Blood redraws at 80 to 120 frames a second while anything moves, even one small spinner. It has no
+// setting for that, so its display link is caught as it is made and slowed when only marks are moving.
+static CADisplayLink *g_link;
+
+@implementation NSWindow (NotchPace)
+- (CADisplayLink *)notch_displayLinkWithTarget:(id)target selector:(SEL)action {
+    g_link = [self notch_displayLinkWithTarget:target selector:action]; // The original, once swapped.
+    return g_link;
+}
+@end
+
+/// Call once, before the window opens.
+void notch_prepare(void) {
+    method_exchangeImplementations(class_getInstanceMethod(NSWindow.class, @selector(displayLinkWithTarget:selector:)),
+                                   class_getInstanceMethod(NSWindow.class, @selector(notch_displayLinkWithTarget:selector:)));
+}
+
+void notch_pace(uint32_t fast) {
+    static uint32_t last = 2;
+    if (!g_link || fast == last) return;
+    last = fast;
+    g_link.preferredFrameRateRange = fast ? CAFrameRateRangeMake(80, 120, 120) : CAFrameRateRangeMake(24, 24, 24);
+}
+
+// Lights -------------------------------------------------------------------------------------------
+
+@interface NotchLights : NSView
+@end
+@implementation NotchLights
+- (NSView *)hitTest:(NSPoint)p { return nil; }
+- (BOOL)isFlipped { return YES; }
+@end
+
+enum { LIGHTS = 15 };
+static NotchLights *g_lights;
+static float g_last[LIGHTS];
+
+static void loop(CALayer *l, NSString *key, id from, id to, double seconds, bool back) {
+    CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:key];
+    a.fromValue = from;
+    a.toValue = to;
+    a.duration = back ? seconds / 2 : seconds;
+    a.autoreverses = back;
+    a.repeatCount = HUGE_VALF;
+    if (back) a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    a.beginTime = 0.001; // A shared start, so redrawing a light never makes it jump.
+    // The compositor's cost rises with this: about half a percent of a core per frame a second.
+    float rate = back ? 12 : 24;
+    a.preferredFrameRateRange = CAFrameRateRangeMake(rate, rate, rate);
+    [l addAnimation:a forKey:key];
+}
+
+static CAShapeLayer *ring(CGFloat x, CGFloat y, CGFloat radius, CGFloat sweep, CGFloat width, CGColorRef color) {
+    CAShapeLayer *l = [CAShapeLayer layer];
+    l.bounds = CGRectMake(0, 0, 14, 14);
+    l.position = CGPointMake(x, y);
+    CGMutablePathRef p = CGPathCreateMutable();
+    CGPathAddArc(p, NULL, 7, 7, radius, 0, sweep, false);
+    l.path = p;
+    CGPathRelease(p);
+    l.fillColor = NULL;
+    l.strokeColor = color;
+    l.lineWidth = width;
+    l.lineCap = kCALineCapRound;
+    l.contentsScale = 2;
+    return l;
+}
+
+/// v: left, top, width, height of the body; y of the marks; accent r g b (0 to 1); lip (0 none,
+/// 1 travels, 2 breathes); four marks (0 none, 1 spins, 2 pulses); two spare. All zero hides them.
+void notch_lights(const float *v, size_t n) {
+    if (n != LIGHTS || memcmp(v, g_last, sizeof g_last) == 0) return;
+    NSWindow *win = nil;
+    for (NSWindow *w in NSApp.windows) if (w.level == NSPopUpMenuWindowLevel && w.visible) win = w;
+    if (!win.contentView) return;
+    memcpy(g_last, v, sizeof g_last);
+    if (!g_lights) {
+        g_lights = [[NotchLights alloc] initWithFrame:win.contentView.bounds];
+        g_lights.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        g_lights.wantsLayer = YES;
+    }
+    if (g_lights.superview != win.contentView) [win.contentView addSubview:g_lights positioned:NSWindowAbove relativeTo:nil];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    g_lights.layer.sublayers = nil;
+    CGColorRef accent = CGColorCreateSRGB(v[5], v[6], v[7], 1), amber = CGColorCreateSRGB(1, 0.714, 0.337, 1);
+    for (int i = 0; i < 4; i++) {
+        CGFloat x = v[0] + 16 + 7 + i * 22, y = v[4];
+        if (v[9 + i] == 1) {
+            CAShapeLayer *l = ring(x, y, 5, 1.9, 1.8, accent);
+            [g_lights.layer addSublayer:l];
+            loop(l, @"transform.rotation.z", @0, @(2 * M_PI), 2 * M_PI / 4.5, false);
+        } else if (v[9 + i] == 2) {
+            CAShapeLayer *l = ring(x, y, 5.8, 2 * M_PI, 1.4, amber);
+            [g_lights.layer addSublayer:l];
+            loop(l, @"opacity", @1, @0.1, 1.4, true);
+        }
+    }
+    if (v[8] > 0) {
+        CGFloat w = v[2] - 68;
+        CALayer *clip = [CALayer layer];
+        clip.frame = CGRectMake(v[0] + 34, v[1] + v[3] - 1.75, w, 1.5);
+        clip.masksToBounds = YES;
+        clip.cornerRadius = 0.75;
+        [g_lights.layer addSublayer:clip];
+        if (v[8] == 1) {
+            CAGradientLayer *l = [CAGradientLayer layer];
+            CGColorRef none = CGColorCreateCopyWithAlpha(accent, 0);
+            l.colors = @[(__bridge id)none, (__bridge id)accent];
+            CGColorRelease(none);
+            l.startPoint = CGPointMake(0, 0.5);
+            l.endPoint = CGPointMake(1, 0.5);
+            l.frame = CGRectMake(-w * 0.42, 0, w * 0.42, 1.5);
+            [clip addSublayer:l];
+            loop(l, @"position.x", @(-w * 0.21), @(w * 1.21), 2.6, false);
+        } else {
+            clip.backgroundColor = amber;
+            loop(clip, @"opacity", @1, @0.25, 1.8, true);
+        }
+    }
+    CGColorRelease(accent);
+    CGColorRelease(amber);
+    [CATransaction commit];
+}
+
+// The hook helper ----------------------------------------------------------------------------------
+
+/// The nearest ancestor with a terminal; its name, such as "ttys003", goes to `out`. 0 when none.
+int32_t notch_terminal(uint8_t *out, size_t n) {
+    pid_t pid = getpid();
+    for (int i = 0; i < 12 && pid > 1; i++) {
+        struct proc_bsdinfo p;
+        if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &p, sizeof p) != sizeof p) return 0;
+        if (p.e_tdev != 0 && p.e_tdev != (uint32_t)NODEV) {
+            char *name = devname((dev_t)p.e_tdev, S_IFCHR);
+            if (name && strncmp(name, "tty", 3) == 0) { strlcpy((char *)out, name, n); return pid; }
+        }
+        pid = (pid_t)p.pbi_ppid;
+    }
+    return 0;
+}

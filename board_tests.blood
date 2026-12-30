@@ -18,9 +18,10 @@ test "a session moves through every state" {
     assert status(b, "a") == .Some(.Waiting)
     b.apply(ev("PostToolUse", "a"), 1, 0)
     assert status(b, "a") == .Some(.Working)
+    b.sessions[0].asked_at = 0
     b.apply(ev("StopFailure", "a"), 1, 0)
     assert status(b, "a") == .Some(.Failed)
-    assert b.alert == "shop-api failed"
+    assert b.alert == "shop-api stopped with an error"
     b.apply(ev("SessionEnd", "a"), 1, 0)
     assert status(b, "a") is .None
 }
@@ -71,6 +72,15 @@ test "a question for the terminal never becomes an approval" {
     assert b.requests.len() == 0
     assert status(b, "a") == .Some(.Waiting)
     assert b.alert == "shop-api needs you in Terminal"
+}
+
+test "a finished turn says how long it took" {
+    let b = notch.board.Board {}
+    b.apply(notch.board.Event { detail: "add dark mode", ..ev("UserPromptSubmit", "a") }, 1, 1_000_000_000)
+    b.apply(ev("Stop", "a"), 1, 193_000_000_000)
+    assert b.sessions[0].prompt == "add dark mode"
+    assert b.alert == "shop-api finished after 3m 12s"
+    assert notch.board.duration(7_500_000_000_000) == "2h 5m"
 }
 
 test "clip counts characters, not bytes" {
