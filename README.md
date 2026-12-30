@@ -45,7 +45,7 @@ Merge this into `~/.claude/settings.json`, with the full path to your copy. Use 
 
 ## Benchmarks
 
-Everything that moves is drawn at 120 frames a second on a 120 Hz screen: opening, closing, changing tabs, menus. Opening starts about 55 ms after the pointer arrives.
+Everything that moves is drawn at 120 frames a second on a 120 Hz screen: opening, closing, changing tabs, menus. In a simulated test, opening started about 55 ms after the event that asks for it.
 
 Measured on 30 December 2026 on an Apple M5 with 24 GB, macOS 26.4. The 15 agents are simulated: real hook calls, no real Claude sessions.
 
