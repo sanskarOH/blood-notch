@@ -67,6 +67,8 @@ pub extern service Native {
     fn join(@ptr link: [u8]) = "notch_join"
     fn page(@ptr link: [u8]) = "notch_page"
     fn mail(@ptr to: [u8], @ptr about: [u8]) = "notch_mail"
+    fn drag(@ptr path: [u8]) = "notch_drag"
+    fn file(@ptr path: [u8], show: u32) = "notch_file"
     fn prepare() = "notch_prepare"
     fn pace(fast: u32) = "notch_pace"
     fn terminal(mut out: [u8]) -> i32 = "notch_terminal"

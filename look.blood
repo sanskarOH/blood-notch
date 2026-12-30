@@ -158,6 +158,7 @@ fn draw_strip(s: State, accent: ui.Color, w: f32, mut v: ui.View<Msg>) {
                 symbol(mut v, "agents", "Agents", "terminal.fill", 32.0, 13.0, if s.tab is .Agents { accent } else { FAINT }, .Open(.Agents))
                 symbol(mut v, "music", "Music", "music.note", 32.0, 14.0, if s.tab is .Music { accent } else { FAINT }, .Open(.Music))
                 symbol(mut v, "today", "Today", "calendar", 32.0, 14.0, if s.tab is .Today { accent } else { FAINT }, .Open(.Today))
+                symbol(mut v, "shelf", "Shelf", "tray.fill", 32.0, 14.0, if s.tab is .Shelf { accent } else { FAINT }, .Open(.Shelf))
             }
             v.space()
             symbol(mut v, "quit", "Quit Notch", "power", 32.0, 12.0, FAINT, .Quit)
@@ -499,6 +500,49 @@ fn draw_meetings(s: State, accent: ui.Color, mut v: ui.View<Msg>) {
     }
 }
 
+const TILE_W: f32 = 112.0
+const TILE_H: f32 = 92.0
+const TILES: u64 = 5
+
+fn draw_shelf(s: State, accent: ui.Color, mut v: ui.View<Msg>) {
+    let n = s.shelf.len()
+    if n == 0 {
+        draw_empty(mut v, if s.dropping { "Drop to keep it here" } else { "Your shelf is empty" }, "Drag files onto the notch, then drag them out wherever you need them.")
+        return
+    }
+    let tile = v.style(ui.Style { radius: 13.0, corners: .Squircle, hover_bg: .Some(RAISED) })
+    let picked = v.style(ui.Style { radius: 13.0, corners: .Squircle, bg: .Some(RAISED) })
+    v.scroll("files", ui.Box { h: .Fixed(INNER_H) }) { mut v =>
+        for r in 0..(n + TILES - 1) / TILES {
+            v.row_ix(r, ui.Box { h: .Fixed(TILE_H + 6.0), gap: 10.0 }) { mut v =>
+                for i in r * TILES..std.num.min((r + 1) * TILES, n) {
+                    let path = s.shelf[i]
+                    v.col("f$i", ui.Box { w: .Fixed(TILE_W), h: .Fixed(TILE_H), align: .Center, justify: .Center, gap: 8.0, style: if path == s.menu { picked } else { tile } }) { mut v =>
+                        v.on_click(.OpenFile(path.clone()))
+                        v.on_right_click(.Menu(path.clone()))
+                        v.on_drag { e => if e.kind is .Start { .Some(.DragOut(path.clone())) } else { .None } }
+                        v.icon("i", notch.shelf.symbol_of(path), ui.Size.new(40.0, 40.0), ui.IconSpec { pt_size: 28.0, tint: .Color(accent) })
+                        say(mut v, "n", notch.board.clip(notch.shelf.name_of(path), 15), TEXT, font(12.5, MEDIUM))
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_file_menu(path: str, mut v: ui.View<Msg>) {
+    v.row("over", ui.Box { w: .Fixed(INNER_W), h: .Fixed(INNER_H), justify: .End }) { mut v =>
+        let card = menu_card(mut v)
+        v.col("menu", ui.Box { w: .Fixed(MENU_W), h: .Hug, style: card, pad: ui.Insets.all(5.0) }) { mut v =>
+            menu_item(mut v, "open", "Open", "arrow.up.forward.square", TEXT, .OpenFile(path.clone()))
+            menu_item(mut v, "show", "Show in Finder", "folder", TEXT, .Reveal(path.clone()))
+            menu_item(mut v, "copy", "Copy path", "doc.on.doc", TEXT, .Copy(path.clone()))
+            menu_item(mut v, "off", "Take off the shelf", "xmark.circle", CORAL, .Unshelf(path.clone()))
+            menu_item(mut v, "all", "Clear the shelf", "trash", CORAL, .ClearShelf)
+        }
+    }
+}
+
 /// Seconds since the calendar was read.
 fn State.day_age(s: State) -> u64 { (s.now - std.num.min(s.day_at, s.now)) / 1_000_000_000 }
 
@@ -572,6 +616,10 @@ fn draw(_w: Win, s: State, mut v: ui.View<Msg>) {
                                 if s.board.index(s.menu) is .Some(i) { draw_menu(s, s.board.sessions[i], mut v) }
                             }
                             .Music => v.col("music", inner) { mut v => draw_music(s, mut v) }
+                            .Shelf => v.stack("shelf", inner) { mut v =>
+                                draw_shelf(s, accent, mut v)
+                                if s.shelf.contains(s.menu) { draw_file_menu(s.menu, mut v) }
+                            }
                             .Today => v.stack("today", inner) { mut v =>
                                 v.row("day", ui.Box { w: .Fixed(INNER_W) }) { mut v => draw_today(s, accent, mut v) }
                                 for m in s.day.meetings { if m.key == s.menu && !s.menu.is_empty() { draw_meeting_menu(m, mut v) } }

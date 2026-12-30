@@ -1,0 +1,60 @@
+/// Files kept at hand. The shelf holds paths, never copies, so nothing on disk is moved or deleted.
+namespace notch.shelf
+
+const MOST: u64 = 40
+
+/// Adds dropped paths, newest first and each once. Folders end in a slash.
+pub fn add(mut files: Vec<str>, dropped: str) {
+    for path in dropped.lines() {
+        if !path.starts_with("/") { continue }
+        let rest: Vec<str> = [f.clone() for f in files if f != path]
+        files = [path.clone()]
+        for f in rest { if files.len() < MOST { files.push(f.clone()) } }
+    }
+}
+
+pub fn name_of(path: str) -> str {
+    let parts = path.split("/")
+    let i = parts.len()
+    while i > 0 {
+        i -= 1
+        if !parts[i].is_empty() { return parts[i].clone() }
+    }
+    path.clone()
+}
+
+/// The symbol for a kind of file.
+pub fn symbol_of(path: str) -> str {
+    if path.ends_with("/") { return "folder.fill" }
+    let parts = name_of(path).split(".")
+    let kind = parts[parts.len() - 1].lower()
+    match kind {
+        "png" => "photo.fill"
+        "jpg" => "photo.fill"
+        "jpeg" => "photo.fill"
+        "heic" => "photo.fill"
+        "gif" => "photo.fill"
+        "webp" => "photo.fill"
+        "mp4" => "film.fill"
+        "mov" => "film.fill"
+        "mp3" => "music.note"
+        "wav" => "music.note"
+        "m4a" => "music.note"
+        "zip" => "doc.zipper"
+        "pdf" => "doc.richtext.fill"
+        _ => "doc.fill"
+    }
+}
+
+test "files are kept once, newest first" {
+    let f: Vec<str> = ["/a/1.txt"]
+    add(mut f, "/a/2.png\nnot a path\n/a/1.txt")
+    assert f == ["/a/1.txt", "/a/2.png"]
+    for i in 0..60u64 { add(mut f, "/b/$i") }
+    assert f.len() == 40 && f[0] == "/b/59"
+}
+
+test "names and symbols" {
+    assert name_of("/a/b c.PNG") == "b c.PNG" && name_of("/a/dir/") == "dir"
+    assert symbol_of("/a/b c.PNG") == "photo.fill" && symbol_of("/a/dir/") == "folder.fill" && symbol_of("/a/none") == "doc.fill"
+}

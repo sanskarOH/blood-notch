@@ -74,6 +74,8 @@ static CGWindowID front_window(void) {
     return 0;
 }
 
+static void take_drops(void);
+
 static void look(bool again) {
     if (!CGPreflightScreenCaptureAccess()) return;
     CGWindowID id = front_window();
@@ -121,6 +123,7 @@ void notch_watch(const char *socket_path, const char *self_path) {
     if (!CGPreflightScreenCaptureAccess()) CGRequestScreenCaptureAccess();
     read_track();
     look(true);
+    take_drops();
 }
 
 // Today --------------------------------------------------------------------------------------------
@@ -267,6 +270,84 @@ static NSURL *mail_link(NSString *to, NSString *about) {
 void notch_mail(const char *to, const char *about) {
     NSURL *u = mail_link(@(to), @(about));
     if (u) [NSWorkspace.sharedWorkspace openURL:u];
+}
+
+// The shelf ----------------------------------------------------------------------------------------
+
+static NSWindow *notch_window(void);
+
+/// Lies over the notch to take dropped files. Clicks go through it.
+@interface NotchDrop : NSView <NSDraggingSource>
+@end
+
+@implementation NotchDrop
+- (NSView *)hitTest:(NSPoint)p { return nil; }
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)d {
+    // A file leaving the shelf crosses the notch too.
+    if (d.draggingSource == self) return NSDragOperationNone;
+    tell(@"drag", @"in");
+    return NSDragOperationCopy;
+}
+- (void)draggingExited:(id<NSDraggingInfo>)d { tell(@"drag", @"out"); }
+- (void)draggingEnded:(id<NSDraggingInfo>)d { tell(@"drag", @"out"); }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)d {
+    NSMutableArray *paths = [NSMutableArray new];
+    for (NSURL *u in [d.draggingPasteboard readObjectsForClasses:@[NSURL.class] options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}]) {
+        NSNumber *dir = nil;
+        [u getResourceValue:&dir forKey:NSURLIsDirectoryKey error:nil];
+        NSString *p = u.path;
+        if (p && [p rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location == NSNotFound)
+            [paths addObject:dir.boolValue ? [p stringByAppendingString:@"/"] : p];
+    }
+    if (paths.count) tell(@"drop", [paths componentsJoinedByString:@"\n"]);
+    return paths.count > 0;
+}
+- (NSDragOperation)draggingSession:(NSDraggingSession *)s sourceOperationMaskForDraggingContext:(NSDraggingContext)c {
+    return c == NSDraggingContextOutsideApplication ? NSDragOperationCopy | NSDragOperationLink | NSDragOperationGeneric : NSDragOperationNone;
+}
+- (void)draggingSession:(NSDraggingSession *)s endedAtPoint:(NSPoint)p operation:(NSDragOperation)o {
+    // The drag swallowed the release, so Blood would think the button is still down.
+    [NSApp postEvent:[NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:[self.window convertPointFromScreen:p] modifierFlags:0
+                                       timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:self.window.windowNumber context:nil
+                                     eventNumber:0 clickCount:1 pressure:0] atStart:NO];
+    tell(@"drag", @"done");
+}
+@end
+
+static NotchDrop *g_drop;
+
+/// Takes drops on the notch from now on.
+static void take_drops(void) {
+    NSView *v = notch_window().contentView;
+    if (!v || g_drop.superview == v) return;
+    if (!g_drop) {
+        g_drop = [NotchDrop new];
+        [g_drop registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
+        g_drop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    }
+    g_drop.frame = v.bounds;
+    [v addSubview:g_drop];
+}
+
+/// Starts dragging a file out from under the pointer, whose button is down.
+void notch_drag(const char *path) {
+    NSWindow *w = notch_window();
+    NSURL *u = [NSURL fileURLWithPath:@(path)];
+    if (!w || !g_drop || !u) { tell(@"drag", @"done"); return; }
+    NSPoint at = w.mouseLocationOutsideOfEventStream;
+    NSEvent *e = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged location:at modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                                windowNumber:w.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+    NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:u];
+    NSPoint p = [g_drop convertPoint:at fromView:nil];
+    [item setDraggingFrame:NSMakeRect(p.x - 24, p.y - 24, 48, 48) contents:[NSWorkspace.sharedWorkspace iconForFile:u.path]];
+    [g_drop beginDraggingSessionWithItems:@[item] event:e source:g_drop];
+}
+
+/// Opens a file, or shows it in Finder.
+void notch_file(const char *path, uint32_t show) {
+    NSURL *u = [NSURL fileURLWithPath:@(path)];
+    if (show) [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[u]];
+    else [NSWorkspace.sharedWorkspace openURL:u];
 }
 
 // Pace ---------------------------------------------------------------------------------------------

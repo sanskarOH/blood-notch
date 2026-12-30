@@ -5,7 +5,7 @@
 namespace notch
 
 @derive(Copy, Eq) enum Win { Notch }
-@derive(Copy, Eq) enum Tab { Agents, Music, Today }
+@derive(Copy, Eq) enum Tab { Agents, Music, Today, Shelf }
 
 @derive(Copy, Eq) enum Bar { Song, Volume }
 
@@ -18,6 +18,8 @@ enum Msg {
     Calendar, Join(str), Focus(u64)
     /// Shows a meeting in Calendar, drafts a mail about it, and takes it off the list or brings all back.
     Page(str), Mail(str, str), Hide(str), Unhide, Dismiss
+    /// Opens a file on the shelf, shows it in Finder, starts dragging it out, and takes one or all off.
+    OpenFile(str), Reveal(str), DragOut(str), Unshelf(str), ClearShelf
     /// The right-click menu of a session, and what is in it.
     Menu(str), Folder(str), Copy(str), Mute(str), End(str)
     /// A click on empty notch: nothing to do.
@@ -57,6 +59,9 @@ struct State {
     hidden: Vec<str> = []
     /// The meeting about to start that the notch opened for, until when, and the ones already announced.
     heads: str = ""
+    shelf: Vec<str> = []
+    /// A file is being dragged over the notch.
+    dropping: bool = false
     heads_until: u64 = 0
     /// Set when that was closed by a click, so the panel stays shut until the pointer has left.
     shut: bool = false
@@ -219,6 +224,14 @@ fn State.answer(mut s: State, fd: i32, word: str) needs { std.sys.Net } {
     s.drop_conn(fd)
 }
 
+fn shelf_path() -> str needs { std.sys.Env } { "${notch.hook.socket_dir()}/shelf" }
+
+fn State.save_shelf(s: State) needs { std.sys.Fs, std.sys.Env } {
+    let text = ""
+    for f in s.shelf { text = "$text$f\n" }
+    let _ = try std.sys.Fs.write_atomic(shelf_path(), std.bytes.of_str(text).view_of())
+}
+
 fn hidden_path() -> str needs { std.sys.Env } { "${notch.hook.socket_dir()}/removed-meetings" }
 
 fn State.save_hidden(s: State) needs { std.sys.Fs, std.sys.Env } {
@@ -227,7 +240,7 @@ fn State.save_hidden(s: State) needs { std.sys.Fs, std.sys.Env } {
     let _ = try std.sys.Fs.write_atomic(hidden_path(), std.bytes.of_str(text).view_of())
 }
 
-fn State.read(mut s: State, fd: i32) needs { std.sys.Net } {
+fn State.read(mut s: State, fd: i32) needs { std.sys.Net, std.sys.Fs, std.sys.Env } {
     let rx = s.conns.remove(fd) ?? std.bytes.Bytes.new()
     let f = std.os.from_raw(fd)
     let n = std.sys.Net.recv_upto(f, mut rx, 65536) ?? 0
@@ -241,6 +254,11 @@ fn State.read(mut s: State, fd: i32) needs { std.sys.Net } {
     let e = std.json.decode<notch.board.Event>(text.trim()) catch { std.json.Bad { .. } => { s.drop_conn(fd); return } }
     if e.kind == "spotify" { s.track = notch.mac.parse_track(e.detail); s.track_at = s.now }
     else if e.kind == "day" { s.day = notch.day.parse(e.detail); s.day_at = s.now }
+    else if e.kind == "drag" {
+        s.dropping = e.detail == "in"
+        if s.dropping { s.tab = .Shelf; s.heads_until = 0; s.shut = false }
+    }
+    else if e.kind == "drop" { notch.shelf.add(mut s.shelf, e.detail); s.save_shelf() }
     else if e.kind == "colour" {
         let c = [std.num.parse_u64(l) ?? 160 for l in e.detail.lines()]
         if c.len() == 3 { s.hue = [c[0].to_f32(), c[1].to_f32(), c[2].to_f32()]; s.fast_until = s.now + MOVE_NS }
@@ -314,6 +332,11 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { notch.hook.Na
             s.hidden = keep
             s.save_hidden()
         }
+        .OpenFile(path) => notch.hook.Native.file("$path\0", 0)
+        .Reveal(path) => notch.hook.Native.file("$path\0", 1)
+        .DragOut(path) => notch.hook.Native.drag("$path\0")
+        .Unshelf(path) => { s.shelf = [f.clone() for f in s.shelf if f != path]; s.save_shelf() }
+        .ClearShelf => { s.shelf = []; s.save_shelf() }
         .Unhide => { s.hidden = []; s.save_hidden() }
         .Focus(minutes) => s.focus_until = if minutes == 0 { 0 } else { s.now + minutes * 60_000_000_000 }
         .Quit => cmds.quit()
@@ -364,10 +387,12 @@ fn app() -> u8 needs { std.sys.Host, ui.WindowHost, notch.hook.Native } fails { 
     }
     let gone: Option<str> = try std.sys.Fs.read_text(hidden_path())
     if gone is .Some(text) { s.hidden = [k.clone() for k in text.lines() if !k.is_empty()] }
+    let kept: Option<str> = try std.sys.Fs.read_text(shelf_path())
+    if kept is .Some(text) { s.shelf = [f.clone() for f in text.lines() if f.starts_with("/")] }
     let watching = false
     while r.next(mut s, shell, draw, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {
         s.now = std.sys.Clock.now()
-        s.held = s.hover && !s.pointer.load(.Relaxed) && (s.drag is .Some(_) || notch.hook.Native.over() != 0)
+        s.held = (s.hover || s.dropping) && !s.pointer.load(.Relaxed) && (s.dropping || s.drag is .Some(_) || notch.hook.Native.over() != 0)
         if s.pointer.load(.Relaxed) || s.held { if s.entered == 0 { s.entered = s.now } } else { s.entered = 0 }
         let was = s.hover
         if !s.pointer.load(.Relaxed) && notch.hook.Native.over() == 0 { s.shut = false }
