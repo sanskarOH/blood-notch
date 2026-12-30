@@ -9,6 +9,8 @@ namespace notch
 enum Msg {
     Connect, Read(i32), Tick
     Allow(i32), Deny(i32), Show(str), Spotify(str), Quit
+    /// A click on empty notch: nothing to do.
+    Background
 }
 
 struct State {
@@ -47,14 +49,14 @@ fn State.view(s: State) -> View {
 }
 
 fn State.size(s: State) -> ui.Size {
-    let quiet = s.board.sessions.len() == 0 && !s.track.running
+    let quiet = s.board.sessions.len() == 0 && !s.track.playing
     match s.view() {
         .Idle => ui.Size.new(if quiet { s.notch_w } else { s.notch_w + 2.0 * WING }, s.notch_h)
         .Alert => ui.Size.new(s.notch_w + 2.0 * WING, s.notch_h + 34.0)
         .Request => ui.Size.new(PANEL_W, s.notch_h + 200.0)
         .List => {
             let rows = std.num.min(std.num.max(s.board.sessions.len(), 1), 6)
-            ui.Size.new(PANEL_W, s.notch_h + 60.0 + rows.to_f32() * 34.0 + if s.track.running { 40.0 } else { 0.0 })
+            ui.Size.new(PANEL_W, s.notch_h + 50.0 + rows.to_f32() * 34.0)
         }
     }
 }
@@ -68,6 +70,8 @@ fn shell(s: State, mut sh: ui.app.Shell<Win, Msg>) {
     if s.settled != size.w.to_u32() { sh.frame() }
     sh.window_with(.Notch, "Notch", ui.app.WindowSpec {
         kind: .OverlayHud {
+            // Any lower and the menu bar takes the pointer, so hovering the strip does nothing.
+            level: .PopUp
             size: ui.Size.new(size.w, h)
             origin: .Some(ui.app.Point {
                 x: s.notch_x + (s.notch_w - size.w) / 2.0
@@ -127,6 +131,12 @@ fn draw_request(r: notch.board.Request, more: u64, mut v: ui.View<Msg>) {
     let title = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xF2F2F2, 1.0)), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
     let code = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xE6E6E6, 1.0)), font: ui.Font.sized(12.0, ui.FACE_MONO) })
     let card = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x1C1C1E, 1.0)), radius: 8.0, clip_children: true })
+    // The kit's primary button is red, which reads as a warning here.
+    let allow = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x23803F, 1.0)), hover_bg: .Some(ui.Color.from_rgb(0x2B994C, 1.0))
+        color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)), radius: 6.0, pad: ui.Insets.xy(13.0, 8.0)
+        font: ui.Font.sized(13.0, ui.FACE_MEDIUM)
+    })
     let queue = if more > 0 { "  (+$more more)" } else { "" }
     v.text("who", "${notch.board.clip(r.project, 24)} wants to use ${notch.board.clip(r.tool, 24)}$queue", title)
     v.scroll("cmd", ui.Box { h: .Fixed(104.0), style: card, pad: ui.Insets.all(10.0) }) { mut v =>
@@ -134,7 +144,7 @@ fn draw_request(r: notch.board.Request, more: u64, mut v: ui.View<Msg>) {
     }
     v.row("answer", ui.Box { gap: 8.0, justify: .End }) { mut v =>
         ui.kit.button(mut v, "deny", "Deny", ui.kit.ButtonStyle { kind: .Danger }, .Dark, .Deny(r.id))
-        ui.kit.button(mut v, "allow", "Allow", ui.kit.ButtonStyle { kind: .Primary }, .Dark, .Allow(r.id))
+        v.button_styled("allow", "Allow", allow, .Allow(r.id))
     }
 }
 
@@ -172,8 +182,10 @@ fn draw(_w: Win, s: State, mut v: ui.View<Msg>) {
         bg: .Some(ui.Color.from_rgb(0x000000, 1.0))
         radii: .Some(ui.CornerRadii { bl: 14.0, br: 14.0 }), clip_children: true
     })
-    s.pointer.store(v.hover_within(ui.key("root")), .Relaxed)
     v.col("root", ui.Box { h: .Fixed(s.size().h), style: root }) { mut v =>
+        // Blood tracks the pointer only over clickable nodes, so the whole notch is one.
+        v.on_click(.Background)
+        s.pointer.store(v.hover_within(v.scope_id()), .Relaxed)
         draw_strip(s, mut v)
         match s.view() {
             .Idle => {}
@@ -256,6 +268,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Unix,
             if verb == "playpause" { s.track.playing = !s.track.playing }
         }
         .Quit => cmds.quit()
+        .Background => {}
     }
 }
 
