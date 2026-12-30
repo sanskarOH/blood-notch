@@ -1,0 +1,5 @@
+Package {
+    name: "notch"
+    version: "0.1.0"
+    entry: "notch.main"
+}
