@@ -68,7 +68,7 @@ p { text-wrap: pretty; max-width: 62ch }
 }
 
 /* ---- Menu bar */
-.bar { position: fixed; z-index: 5; inset: 0 0 auto; height: 38px; padding: 0 18px; display: flex; align-items: center; gap: 22px; font-size: .94rem; background: color-mix(in oklab, var(--hue) 45%, #fff) }
+.bar { position: fixed; z-index: 5; inset: 0 0 auto; height: 38px; padding: 0 14px; display: flex; align-items: center; gap: 16px; font-size: .9rem; background: color-mix(in oklab, var(--hue) 45%, #fff) }
 .bar a { text-decoration: none }
 .bar a:hover { text-decoration: underline }
 .bar b { font-weight: 600 }
@@ -145,6 +145,7 @@ svg .f { fill: currentColor; stroke: none }
 
 #items { list-style: none; padding: 6px 0 18px; display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; min-height: 128px; text-align: center; font-size: .9rem }
 #items svg { width: 48px; height: 48px; stroke-width: 1.6; color: var(--hue); display: block; margin: 8px auto 8px }
+#items li { cursor: grab }
 #items span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 #items li:last-child.new { animation: land .4s var(--spring) }
 @keyframes land { from { transform: translateY(-26px) scale(.7) } }
@@ -199,21 +200,30 @@ footer :focus-visible { outline-color: var(--hue) }
 .me a, .legal a { color: var(--hue) } .me nav { display: flex; gap: 20px; margin-top: 4px }
 .legal { grid-column: 1/-1; font-size: .94rem; max-width: 80ch; color: #a5a2ae }
 
-@media (max-width: 1000px) { .bar .opt { display: none } }
+/* The open notch is 660px wide: hide whatever would end up behind it. */
+@media (max-width: 1259px) { .bar .opt { display: none } }
+@media (max-width: 900px) { body:has(#notch.open) .bar a { visibility: hidden } }
 @media (max-width: 820px) {
   .scene { grid-template-columns: minmax(0, 1fr); padding-top: 340px; align-content: end }
   .plainly, footer { grid-template-columns: minmax(0, 1fr) }
+  .film { min-height: 0 }
+  .film ~ .scene { min-height: 0; padding-top: 310px }
 }
 @media (max-width: 560px) {
   body { font-size: 1.06rem }
-  #strip { width: 190px }
-  .bar { padding: 0 12px; font-size: .88rem }
+  #strip { width: 156px }
+  .bar { padding: 0 10px; font-size: .84rem }
   .panel { padding-inline: 16px }
   .code { font-size: .8rem; padding: 10px 12px }
   .row span { display: block; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-  .song { grid-template-columns: 96px 1fr; gap: 16px } .song strong { font-size: 1.2rem }
+  .song { grid-template-columns: 88px minmax(0, 1fr); gap: 14px } .keys { gap: 4px } .song strong { font-size: 1.2rem }
   .day { grid-template-columns: 1fr } .focus { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 16px } .focus > span { display: none } .focus > output { font-size: 1.7rem } .focus div { margin: 0 }
   #items { font-size: .74rem } #items svg { width: 36px; height: 36px }
+}
+@media (max-width: 350px) {
+  .bar { font-size: .74rem; padding: 0 6px }
+  #strip { width: 134px; padding: 0 12px; gap: 7px }
+  .me { gap: 14px } .me img { width: 72px; height: 72px } .me nav { flex-wrap: wrap; gap: 0 16px }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto }
@@ -404,7 +414,7 @@ open build/Notch.app</pre>
 const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const notch = $('#notch'), film = $('#film'), root = document.documentElement;
 const panels = Object.fromEntries($$('[data-panel]').map(p => [p.dataset.panel, p]));
-let state = 'closed', scene = $('[data-notch]'), openedAt = 0, holdUntil = 0, back;
+let state = 'closed', scene = $('[data-notch]'), openedAt = 0, holdUntil = 0, back, byHand = false, handY = 0;
 
 // ---- Tabs, shared by the four panels that have them
 const TABS = {
@@ -420,9 +430,12 @@ for (const name in TABS) {
   panels[name].prepend(nav);
 }
 
-function show(name) {
-  clearTimeout(back);
-  if (name !== state) openedAt = performance.now();
+/** `hand`: the visitor opened it, so it stays until they leave, click away or scroll on. */
+function show(name, hand = false) {
+  clearTimeout(back); holdUntil = 0;
+  byHand = hand; handY = scrollY;
+  if (name === state) return;
+  openedAt = performance.now();
   state = name;
   for (const k in panels) { panels[k].classList.toggle('on', k === name); panels[k].inert = k !== name; }
   notch.classList.toggle('open', name !== 'closed');
@@ -432,43 +445,54 @@ function fit() {
   root.style.setProperty('--nw', panels[state].offsetWidth + 'px');
   root.style.setProperty('--nh', panels[state].offsetHeight + 'px');
 }
-const home = () => show(scene.dataset.notch);
+const blocks = $$('main section > *');
+/** What the notch shows here: the section's panel, or closed if that would cover any words. */
+function wanted() {
+  const panel = panels[scene.dataset.notch], h = panel.offsetHeight + 14, half = panel.offsetWidth / 2 + 14, mid = root.clientWidth / 2;
+  const covers = blocks.some(b => { const q = b.getBoundingClientRect(); return q.bottom > 38 && q.top < h && q.right > mid - half && q.left < mid + half; });
+  return covers ? 'closed' : scene.dataset.notch;
+}
+const home = () => show(wanted());
 function say(text, ok) {
   $('#say').textContent = text;
   $('#say').style.color = ok ? 'var(--teal)' : '';
-  show('say');
+  show('say', true);
   holdUntil = Date.now() + 2600;
   back = setTimeout(home, 2600);
 }
 
 notch.addEventListener('click', e => {
   const tab = e.target.closest('[data-tab]'), says = e.target.closest('[data-say]'), min = e.target.closest('[data-min]');
-  if (e.target.closest('#strip')) show('agents');
-  if (tab) { show(tab.dataset.tab); $('[aria-current]', panels[state]).focus({ preventScroll: true }); }
+  if (e.target.closest('#strip')) { show('agents', true); if (!e.detail) $('[aria-current]', panels.agents).focus({ preventScroll: true }); }
+  if (tab) { show(tab.dataset.tab, true); $('[aria-current]', panels[state]).focus({ preventScroll: true }); }
   if (min) startFocus(+min.dataset.min);
   if (says) {
     // Like the app: Allow does nothing for the first 0.6 seconds.
     if (says.matches('.allow') && performance.now() - openedAt < 600) return e.preventDefault();
-    if (state === 'request') scene.dataset.notch = 'closed';
+    if (state === 'request') $('[data-notch=request]').dataset.notch = 'agents';
     say(says.dataset.say, 'ok' in says.dataset);
     if (says.dataset.next) $(says.dataset.next).scrollIntoView();
   }
 });
-notch.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && state === 'closed') show('agents'); });
+notch.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && state === 'closed') show('agents', true); });
 notch.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !['say', 'download'].includes(state)) home(); });
-addEventListener('keydown', e => { if (e.key === 'Escape') show('closed'); });
+addEventListener('keydown', e => { if (e.key === 'Escape') show('closed', true); });
+addEventListener('pointerdown', e => { if (byHand && state !== 'say' && !notch.contains(e.target)) home(); });
 $$('[data-download]').forEach(a => a.addEventListener('click', e => {
   if (e.metaKey || e.ctrlKey || e.shiftKey) return;
-  e.preventDefault(); show('download'); $('#allow-download').focus({ preventScroll: true });
+  e.preventDefault(); show('download', true); $('#allow-download').focus({ preventScroll: true });
 }));
 
 // ---- The notch follows the page
-const watch = new IntersectionObserver(es => es.forEach(e => {
-  if (!e.isIntersecting || e.target === scene) return;
-  scene = e.target;
-  if (Date.now() > holdUntil) home();
-}), { rootMargin: '-55% 0px -44% 0px' });
-$$('[data-notch]').forEach(s => watch.observe(s));
+const sections = $$('[data-notch]');
+let queued = false;
+function follow() {
+  queued = false;
+  scene = sections.findLast(s => s.getBoundingClientRect().top < innerHeight * .55) || sections[0];
+  if (Date.now() < holdUntil || byHand && Math.abs(scrollY - handY) < 60) return;
+  home();
+}
+addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(follow); } }, { passive: true });
 
 // ---- Music: the buttons drive the video
 const clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
@@ -505,23 +529,33 @@ const ICON = {
 function shelve(name, kind) {
   const li = document.createElement('li'), label = document.createElement('span');
   li.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[kind]}</svg>`;
-  label.textContent = label.title = name; li.append(label); li.className = 'new';
+  label.textContent = label.title = name; li.append(label); li.className = 'new'; li.draggable = true;
+  li.ondragstart = e => { leaving = true; e.dataTransfer.setData('text/plain', name); };
+  li.ondragend = () => leaving = false;
   $('#items').append(li);
   if ($('#items').children.length > 5) $('#items').firstChild.remove();
 }
+let carried, leaving = false, away;
 shelve('invoice-march.pdf', 'file');
-let carried;
 $$('.chips button').forEach(b => {
-  b.onclick = () => { show('shelf'); shelve(b.textContent, b.dataset.kind); };
+  b.onclick = () => { show('shelf', true); shelve(b.textContent, b.dataset.kind); };
   b.ondragstart = e => { carried = b; e.dataTransfer.setData('text/plain', b.textContent); };
   b.ondragend = () => carried = null;
 });
 // A file dropped beside the notch must not make the browser leave the page.
-addEventListener('dragover', e => { e.preventDefault(); if (state !== 'shelf') show('shelf'); notch.classList.toggle('drop', notch.contains(e.target)); });
-addEventListener('dragleave', e => { if (!e.relatedTarget) { notch.classList.remove('drop'); home(); } });
+addEventListener('dragover', e => {
+  e.preventDefault();
+  show('shelf', true); notch.classList.toggle('drop', notch.contains(e.target));
+  // Safari never says a drag has left the window, but dragover stops arriving.
+  clearTimeout(away); away = setTimeout(dropped, 900);
+});
+function dropped() { clearTimeout(away); notch.classList.remove('drop'); home(); }
+addEventListener('dragend', dropped);
 addEventListener('drop', e => {
-  e.preventDefault(); notch.classList.remove('drop');
-  if (!notch.contains(e.target)) return;
+  e.preventDefault();
+  if (!notch.contains(e.target)) return dropped();
+  clearTimeout(away); notch.classList.remove('drop');
+  if (leaving) return;
   const files = [...e.dataTransfer.files], url = e.dataTransfer.getData('text/uri-list'), text = e.dataTransfer.getData('text/plain');
   if (carried) shelve(carried.textContent, carried.dataset.kind);
   else if (files.length) files.slice(0, 5).forEach(f => shelve(f.name, 'file'));
@@ -536,12 +570,14 @@ $('#hues').innerHTML = Object.entries(HUES).map(([n, c]) => `<label class="dot">
 $('#looks').onchange = e => {
   if (e.target.name === 'hue') return root.style.setProperty('--hue', `rgb(${e.target.value})`);
   root.style.setProperty('--face', e.target.value); root.style.setProperty('--panel-face', e.target.value); root.style.setProperty('--fit', FONTS[e.target.value]);
-  document.fonts.ready.then(fit);
 };
 
-show('closed');
-addEventListener('resize', fit);
-document.fonts.ready.then(() => setTimeout(() => { if (state === 'closed' && Date.now() > holdUntil) home(); }, 700));
+for (const k in panels) panels[k].inert = k !== 'closed';
+fit();
+const sizes = new ResizeObserver(fit);
+for (const k in panels) sizes.observe(panels[k]);
+addEventListener('resize', follow);
+document.fonts.ready.then(() => setTimeout(() => { if (!byHand) follow(); }, 700));
 </script>
 </body>
 </html>
