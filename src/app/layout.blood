@@ -80,7 +80,8 @@ fn shell(s: State, mut sh: ui.app.Shell<Win, Msg>) {
     // `frame` loops again without waiting for the screen, so it is only for what one more pass settles.
     if s.settled != size.w.to_u32() || s.wants_glass() != s.glass && s.now >= s.moving_until || s.moving_marks() && !s.lit && !(s.view() is .Panel) && s.now >= s.moving_until { sh.frame() }
     if s.now < s.moving_until || s.arming() || s.entered > 0 && !s.hover { sh.every("step", std.time.millis(8), .Step) }
-    else if s.held { sh.every("held", std.time.millis(100), .Step) }
+    // Notices that the pointer has left. See `follow_pointer`.
+    else if s.hover { sh.every("over", std.time.millis(100), .Step) }
     sh.window_with(.Notch, "Notch", ui.app.WindowSpec {
         kind: .OverlayHud {
             // Any lower and the menu bar takes the pointer, so hovering the strip does nothing.

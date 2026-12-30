@@ -103,7 +103,7 @@ A permission request, from start to finish:
 
 ## The loop
 
-In `run.blood`, `r.next` waits for an event, runs `on` for each message, then calls `shell` (the window) and `draw` (its contents). The steps after it follow the pointer, check meetings and the focus timer, resize, and hand animation to the system. The app sleeps in between. Few things wake it on a timer: every 8 ms while something moves, once a second while something is open, every 5 seconds while there are sessions or a countdown, and a look at the front window's colour every 10 seconds while you are at the keyboard (`events.m`). Avoid adding more.
+In `run.blood`, `r.next` waits for an event, runs `on` for each message, then calls `shell` (the window) and `draw` (its contents). The steps after it follow the pointer, check meetings and the focus timer, resize, and hand animation to the system. The app sleeps in between. Few things wake it on a timer: every 8 ms while something moves, every 100 ms while the pointer holds the panel open, once a second while something is open, every 5 seconds while there are sessions or a countdown, and a look at the front window's colour every 10 seconds while you are at the keyboard (`events.m`). Avoid adding more.
 
 `State.view` is the one place that decides what is showing. In order: a request, a meeting about to start, the panel, an alert, nothing.
 
@@ -150,7 +150,7 @@ Changing one of these is a security or privacy change. Say so in the pull reques
 ## Things that will surprise you
 
 - `v.on_input_masked` attaches to the node that was just closed, so it comes after the block. `on_click`, `on_right_click` and `on_drag` attach to the open one.
-- Blood follows the pointer only over clickable nodes, so the whole notch is one (`.Background`). When a clicked node disappears it loses the pointer until the mouse moves, which is what `held` and `notch_over` are for.
+- Blood follows the pointer only over clickable nodes, so the whole notch is one (`.Background`). It can lose the pointer when a clicked node disappears, and miss it leaving when the window resizes, so `follow_pointer` also asks `notch_over` where the pointer is, ten times a second while the panel is open.
 - The window must reach above the menu bar's level and at least 64 points down before Blood will place it. See `shell`.
 - Anything that moves makes Blood draw at up to 120 frames a second. `notch_pace` sets the speed: 120 for opening, fades and anything under the pointer, 60 for marks on the open panel, 24 for marks on the closed notch, where `lights.m` takes over at rest. A new animation started by something other than a click or the pointer must set `fast_until`, or it runs slowly.
 - `sh.frame()` loops again at once, without waiting for the screen. Asked for on every turn it takes a whole core, so use `sh.every` with `.Step` while something moves. Measure CPU after adding motion.

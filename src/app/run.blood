@@ -89,10 +89,13 @@ fn app() -> u8 needs { std.sys.Host, ui.WindowHost, notch.native.Native } fails 
 
 /// Opens and closes the panel as the pointer comes and goes.
 fn State.follow_pointer(mut s: State, program: str) needs { notch.native.Native, std.sys.Process } {
-    s.held = (s.hover || s.dropping) && !s.pointer.load(.Relaxed) && (s.dropping || s.drag is .Some(_) || notch.native.Native.over() != 0)
-    if s.pointer.load(.Relaxed) || s.held { if s.entered == 0 { s.entered = s.now } } else { s.entered = 0 }
+    // Blood misses a pointer that arrives and stops, and one that leaves as the window resizes, so where
+    // it is now decides. While the notch closes its window is larger than it looks, so that does not count.
+    let over = notch.native.Native.over() != 0
+    let inside = over && (s.pointer.load(.Relaxed) || s.hover || s.now >= s.moving_until) || s.dropping || s.hover && s.drag is .Some(_)
+    if inside { if s.entered == 0 { s.entered = s.now } } else { s.entered = 0 }
     let was = s.hover
-    if !s.pointer.load(.Relaxed) && notch.native.Native.over() == 0 { s.shut = false }
+    if !over { s.shut = false }
     s.hover = !s.shut && s.entered > 0 && s.now >= s.entered + s.settings.dwell_ns()
     // Seeking in Spotify sends no event, so the song is read again as the panel opens.
     if s.hover && !was {

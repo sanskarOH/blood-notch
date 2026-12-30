@@ -30,8 +30,6 @@ struct State {
     hover: bool = false
     /// Written while drawing, read by the loop: the pointer is over the notch.
     pointer: Atomic<bool>
-    /// Blood lost the pointer because what it was on went away, but it has not left the panel.
-    held: bool = false
     screen: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 1512.0, h: 982.0 }
     notch_x: f32 = 663.5
     notch_w: f32 = 185.0
