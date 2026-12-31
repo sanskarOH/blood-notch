@@ -1,6 +1,6 @@
 # Blood Notch: a map of the code
 
-A Mac app that lives in the camera notch. It shows Claude Code sessions, answers their permission requests, controls Spotify, lists today's meetings and keeps a shelf of dragged files. The logic and drawing are in [Blood](https://github.com/anomalyco/blood) 0.0.26, and the parts only macOS can do are in Objective-C. For what it does for a user, see [README.md](README.md).
+A Mac app that lives in the camera notch. It shows Claude Code sessions, answers their permission requests, controls what is playing, lists today's meetings and keeps a shelf of dragged files. The logic and drawing are in [Blood](https://github.com/anomalyco/blood) 0.0.26, and the parts only macOS can do are in Objective-C. For what it does for a user, see [README.md](README.md).
 
 ## Commands
 
@@ -43,6 +43,7 @@ src/
     native.blood         the functions in native/, as Blood sees them
     process.blood        starts a program without waiting for it
     hook.blood           `notch hook`: reads the event, sends it, prints the answer
+    playing.blood        Track: what any app is playing, and the buttons other apps accept
     spotify.blood        reads and controls Spotify, fetches the cover
     picture.blood        reads the cover bitmap and finds its colour
     terminal.blood       brings a Terminal tab or a folder forward
@@ -68,9 +69,11 @@ native/                  Objective-C, one file per feature
   calendar.m             meetings and battery; which links may open
   shelf.m                drops onto the notch, drags off it, saved copies
   usage.m                adds up tokens from Claude Code's logs
+  media.m                what any app is playing, from the helper; its buttons
+  helper/nowplaying.m    built on its own as Resources/playing.dylib and run in perl (see below)
   connect.m              adds Notch to Claude Code's settings and takes it out; opening at login
   session.m              ends a session, finds a terminal, copies text
-  tests/native_tests.m   checks for calendar.m, shelf.m, usage.m and connect.m
+  tests/native_tests.m   checks for calendar.m, shelf.m, usage.m, connect.m, media.m and the helper
 resources/               Info.plist, the icon and the fonts
 docs/                    README pictures, all of made-up data
 .github/                 issue forms, and the tests that run on each push
@@ -86,6 +89,7 @@ Everything that happens outside reaches the app one way: a line of JSON on the s
 |---|---|---|
 | A Claude Code hook name, such as `Stop` | `hook.blood` | The prompt or what the tool would do |
 | `spotify` | `notch spotify` | 12 lines, read by `parse_track` |
+| `playing` | `media.m` | 9 lines, read by `notch.playing.parse`. Empty when nothing plays |
 | `day` | `calendar.m` | Access, battery, then a tab-separated meeting per line, read by `day.parse` |
 | `colour` | `colour.m` | Red, green, blue on three lines |
 | `usage` | `usage.m` | Session, then input, cache write, cache read and output tokens, one a line |
@@ -118,7 +122,8 @@ All in `~/.blood-notch`, which only the user can open (mode 0700, the socket 060
 | `settings` | One `key=value` a line. Unknown lines are skipped. No file means the defaults |
 | `dropped/<id>/` | Dropped things that had no file. Deleted once off the shelf |
 | `removed-meetings` | Keys of meetings hidden here. The calendar is never changed |
-| `cover.bmp`, `cover.bmp.jpg`, `cover.bmp.url` | The current cover and where it came from |
+| `cover.bmp`, `cover.bmp.jpg`, `cover.bmp.url` | Spotify's current cover and where it came from |
+| `playing.bmp` | The cover of what any other app is playing |
 
 ## Rules that must hold
 
@@ -136,6 +141,7 @@ Changing one of these is a security or privacy change. Say so in the pull reques
 - **Ask late.** Screen Recording and the calendar are asked for only by a click. Spotify is asked about when it is running, Terminal when a tab is opened.
 - **Screen pictures stay in memory.** `colour.m` keeps one colour.
 - **Only numbers leave a log.** `usage.m` reads whole conversations but passes on nothing but token counts.
+- **Players are named by strangers.** A web page chooses the title and cover of what plays. `field_of` in `media.m` makes each field one line, and covers are decoded in the helper, never in the app.
 - **No shell code from data.** `process.start` passes arguments as they are. Text from outside must not go into an AppleScript string.
 
 ## Adding something
@@ -159,6 +165,8 @@ Changing one of these is a security or privacy change. Say so in the pull reques
 - Claude Code writes one reply on several log lines and repeats its token usage on each, so `usage.m` counts a reply once. The log is not a documented format and may change.
 - macOS thinks `.ts` files are video. Some apps rename them for that reason; the shelf passes on the right name.
 - Setting the position in Spotify also starts the song, so `seek` pauses it again.
+- Since macOS 15.4 only Apple's own programs may read Now Playing or send it commands; others get nothing and no error. So `media.m` runs `helper/nowplaying.m` inside `/usr/bin/perl`. The script is fixed and what to do goes in as arguments. One helper watches for as long as the app runs, and each button starts another for a moment. If Apple closes this, the helper reports nothing and Spotify works as before.
+- Spotify shows in Now Playing too, but its own report has shuffle, repeat and volume, so a `playing` event from Spotify only sets `State.source`, and `media.m` asks Spotify instead.
 
 ## Testing by hand
 
@@ -171,7 +179,7 @@ echo '{"hook_event_name":"UserPromptSubmit","session_id":"a","cwd":"/tmp/demo","
   | HOME=/tmp/notch-home build/Notch.app/Contents/MacOS/notch hook
 ```
 
-It draws over the notch you already have. Quit it by its process id. The automated tests cover the rules but not the screens, dragging, Spotify or a real calendar, so try those by hand after changing them.
+It draws over the notch you already have. Quit it by its process id. The automated tests cover the rules but not the screens, dragging, Spotify, Now Playing or a real calendar, so try those by hand after changing them.
 
 ## Releasing
 

@@ -11,6 +11,10 @@ void notch_tell(NSString *kind, NSString *detail);
 /// The notch's window, or nil before it opens.
 NSWindow *notch_window(void);
 void notch_look(bool again);
+/// Has Spotify report its track (`notch spotify`).
+void notch_read_spotify(void);
+/// Starts the helper that reports what any app is playing, saving covers at `cover`.
+void notch_listen(NSString *cover);
 
 // Called from Blood --------------------------------------------------------------------------------
 
@@ -21,6 +25,10 @@ int32_t notch_over(void);
 
 // events.m
 void notch_watch(const char *socket_path, const char *self_path);
+
+// media.m
+void notch_media(uint32_t command);
+void notch_seek(uint64_t ms);
 
 // connect.m
 int32_t notch_connect(uint32_t act);

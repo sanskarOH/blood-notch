@@ -59,16 +59,64 @@ fn draw_empty(mut v: ui.View<Msg>, title: str, hint: str) {
     }
 }
 
-fn draw_art(s: State, mut v: ui.View<Msg>, size: f32, radius: f32) {
+/// The cover, or a cassette when there is none. `spin` turns its reels while the song plays.
+fn draw_art(s: State, mut v: ui.View<Msg>, size: f32, radius: f32, spin: bool = false) {
     let st = v.style(ui.Style { radius, corners: .Squircle, clip_children: true, bg: .Some(LIT) })
     v.stack("art", ui.Box { w: .Fixed(size), h: .Fixed(size), style: st }) { mut v =>
-        if s.art.is_none() {
-            v.icon("note", "music.note", ui.Size.new(size, size), ui.IconSpec { pt_size: size * 0.4, tint: .Color(DIM) })
-        } else {
-            v.image("cover", ui.Size.new(size, size), s.art)
-        }
+        if s.art.is_none() { draw_tape(mut v, size, spin && s.track.playing) } else { v.image("cover", ui.Size.new(size, size), s.art) }
     }
 }
+
+/// A cassette drawn on a grid of 100 by 100. Small ones keep only the shell and the reels.
+fn draw_tape(mut v: ui.View<Msg>, size: f32, spin: bool) {
+    v.canvas("tape", ui.Size.new(size, size)) { mut c, _ =>
+        let o = c.bounds
+        let u = size / 100.0
+        let w = std.num.max(1.0, 2.0 * u)
+        let full = size >= 60.0
+        rounded(mut c, at(o, u, 8.0, 22.0), at(o, u, 92.0, 78.0), 7.0 * u, ink(w, DIM))
+        if full {
+            c.line(at(o, u, 18.0, 31.0), at(o, u, 82.0, 31.0), ink(w, FAINT))
+            rounded(mut c, at(o, u, 24.0, 40.0), at(o, u, 76.0, 62.0), 11.0 * u, ink(w, FAINT))
+            c.line(at(o, u, 30.0, 78.0), at(o, u, 34.0, 70.0), ink(w, FAINT))
+            c.line(at(o, u, 34.0, 70.0), at(o, u, 66.0, 70.0), ink(w, FAINT))
+            c.line(at(o, u, 66.0, 70.0), at(o, u, 70.0, 78.0), ink(w, FAINT))
+            c.arc(at(o, u, 42.0, 74.0), 1.6 * u, 0.0, motion.TAU, ink(w, FAINT))
+            c.arc(at(o, u, 58.0, 74.0), 1.6 * u, 0.0, motion.TAU, ink(w, FAINT))
+        }
+        // The tape has mostly wound onto the left reel.
+        reel(mut c, at(o, u, 36.0, 51.0), u, w, if full { 10.0 } else { 0.0 }, full, spin)
+        reel(mut c, at(o, u, 64.0, 51.0), u, w, if full { 8.0 } else { 0.0 }, full, spin)
+    }
+}
+
+/// One reel: the tape wound on it, its rim, and three teeth that turn with the song.
+fn reel(mut c: ui.canvas.Ctx, mid: ui.canvas.Pt, u: f32, w: f32, wound: f32, teeth: bool, spin: bool) {
+    if wound > 0.0 { c.arc(mid, wound * u, 0.0, motion.TAU, ink(w * 1.6, TEXT.with_alpha(0.16))) }
+    c.arc(mid, 7.0 * u, 0.0, motion.TAU, ink(w, DIM))
+    if !teeth { return }
+    let turn = if spin { ui.canvas.Drift.Spin { rad_per_s: 2.6 } } else { ui.canvas.Drift.Still }
+    for i in 0..3u64 {
+        let a = i.to_f32() * motion.TAU / 3.0
+        c.arc(mid, 3.8 * u, a, a + 0.6, ui.canvas.StrokeStyle { drift: turn, ..ink(w * 1.2, TEXT) })
+    }
+}
+
+/// The outline of a rectangle with round corners, from `a` at the top left to `b` at the bottom right.
+fn rounded(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, r: f32, st: ui.canvas.StrokeStyle) {
+    let q = motion.TAU / 4.0
+    c.line(pt(a.x + r, a.y), pt(b.x - r, a.y), st)
+    c.line(pt(b.x, a.y + r), pt(b.x, b.y - r), st)
+    c.line(pt(b.x - r, b.y), pt(a.x + r, b.y), st)
+    c.line(pt(a.x, b.y - r), pt(a.x, a.y + r), st)
+    c.arc(pt(a.x + r, a.y + r), r, 2.0 * q, 3.0 * q, st)
+    c.arc(pt(b.x - r, a.y + r), r, 3.0 * q, 4.0 * q, st)
+    c.arc(pt(b.x - r, b.y - r), r, 0.0, q, st)
+    c.arc(pt(a.x + r, b.y - r), r, q, 2.0 * q, st)
+}
+
+/// A point on a 100 by 100 grid laid over `o`, where `u` is one step.
+fn at(o: ui.Rect, u: f32, x: f32, y: f32) -> ui.canvas.Pt { pt(o.x + x * u, o.y + y * u) }
 
 const MENU_W: f32 = 212.0
 

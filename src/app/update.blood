@@ -7,7 +7,7 @@ enum Msg {
     Connect, Read(i32), Tick
     /// Nothing but another turn of the loop, while something moves or is held.
     Step
-    Open(Tab), Allow(i32), Deny(i32), Show(str), Spotify(str), Quit
+    Open(Tab), Allow(i32), Deny(i32), Show(str), Player(str), Quit
     /// Asks for the calendar, joins a meeting, and starts a focus timer in minutes, where 0 stops it.
     Calendar, Join(str), Focus(u64)
     /// Shows a meeting in Calendar, drafts a mail about it, and takes it off the list or brings all back.
@@ -38,13 +38,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { notch.native.
         .Allow(fd) => if s.board.can_allow(fd, s.now) { s.answer(fd, "allow") }
         .Deny(fd) => s.answer(fd, "deny")
         .Show(tty) => notch.terminal.show(tty)
-        .Spotify(verb) => {
-            notch.spotify.tell(verb)
-            // Spotify announces a new song or a pause, but not these.
-            if verb == "playpause" { s.track.at_ms = s.song_ms(); s.track_at = s.now; s.track.playing = !s.track.playing }
-            if verb.starts_with("set shuffling") { s.track.shuffle = !s.track.shuffle }
-            if verb.starts_with("set repeating") { s.track.repeat = !s.track.repeat }
-        }
+        .Player(verb) => s.control(verb)
         .Slide(bar, to) => s.drag = .Some((bar, to))
         .LetGo => s.drag = .None
         .Drop(bar, to) => {
@@ -52,7 +46,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { notch.native.
             if bar is .Song {
                 s.track.at_ms = (s.track.length_ms.to_f32() * to).to_u64()
                 s.track_at = s.now
-                notch.spotify.seek(s.track.at_ms)
+                if s.track.source == notch.spotify.ID { notch.spotify.seek(s.track.at_ms) } else { notch.native.Native.seek(s.track.at_ms) }
             } else {
                 s.track.volume = (100.0 * to + 0.5).to_u64()
                 notch.spotify.tell("set sound volume to ${s.track.volume}")
@@ -62,7 +56,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { notch.native.
         .Join(link) => {
             notch.native.Native.join("$link\0")
             if s.view() is .Heads { s.heads_until = 0; s.shut = true }
-            if s.track.playing { notch.spotify.tell("pause") }
+            if s.track.playing { s.control("pause") }
         }
         .Dismiss => { s.heads_until = 0; s.shut = true }
         .Page(link) => notch.native.Native.page("$link\0")
@@ -105,6 +99,17 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { notch.native.
     s.menu = ""
     s.ending = false
     s.fast_until = s.now + MOVE_NS
+}
+
+/// Sends a button's word to the app that is playing: as it is to Spotify, as a command to any other.
+fn State.control(mut s: State, verb: str) needs { notch.native.Native, std.sys.Process } {
+    if s.track.source == notch.spotify.ID { notch.spotify.tell(verb) }
+    else if notch.playing.command(verb) is .Some(n) { notch.native.Native.media(n) }
+    // Spotify announces a new song or a pause, but not these.
+    if verb == "playpause" { s.track.at_ms = s.song_ms(); s.track_at = s.now; s.track.playing = !s.track.playing }
+    if verb == "pause" { s.track.at_ms = s.song_ms(); s.track_at = s.now; s.track.playing = false }
+    if verb.starts_with("set shuffling") { s.track.shuffle = !s.track.shuffle }
+    if verb.starts_with("set repeating") { s.track.repeat = !s.track.repeat }
 }
 
 /// Does what a changed setting asks of the rest of the Mac. The others are read where they matter.

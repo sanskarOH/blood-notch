@@ -22,6 +22,7 @@ fn State.save_settings(s: State) needs { std.sys.Fs, std.sys.Env } {
 /// The cover the watcher saved, if there is one for this track.
 fn load_art(art: str) -> Option<notch.picture.Picture> needs { std.sys.Env, std.sys.Fs } {
     if art.is_empty() { return .None }
-    let bytes: Option<Vec<u8>> = try std.sys.Fs.read(notch.paths.cover())
+    let path = if art.starts_with("playing:") { notch.paths.playing_cover() } else { notch.paths.cover() }
+    let bytes: Option<Vec<u8>> = try std.sys.Fs.read(path)
     if bytes is .Some(b) { notch.picture.read_bmp(b) } else { .None }
 }

@@ -1,6 +1,6 @@
 # Blood Notch
 
-Your Mac's notch, showing what your Claude Code sessions are doing. Allow or deny their requests without going back to Terminal, control Spotify, join the next meeting, and keep files on a shelf. It is a 2.8 MB download that uses almost no CPU while closed, written in [Blood](https://github.com/anomalyco/blood).
+Your Mac's notch, showing what your Claude Code sessions are doing. Allow or deny their requests without going back to Terminal, control the music or video that is playing, join the next meeting, and keep files on a shelf. It is a 2.8 MB download that uses almost no CPU while closed, written in [Blood](https://github.com/anomalyco/blood).
 
 ![A permission request in the notch, with Deny and Allow buttons](docs/request.png)
 
@@ -29,7 +29,7 @@ Connect saves a dated copy of `~/.claude/settings.json`, then adds one hook for 
 
 - **Agents:** every session, what it was asked, how long it has been working and the tokens it has used. Click one to open its Terminal tab; right-click for more, including End session.
 - **Requests:** the notch opens with the exact command or change. Allow or deny it there, or answer in Terminal as always.
-- **Music:** what Spotify is playing, with its controls.
+- **Music:** what is playing in any app that shows in Control Center, such as Apple Music, Spotify, or a video in your browser, with play, pause, skip and seek, and a cassette when it has no cover. Spotify also has shuffle, repeat and volume.
 - **Today:** the meetings left today with Join buttons, a focus timer and the battery. The notch opens two minutes before a meeting. Right-click a meeting to write to the organiser, open it in Calendar, or hide it here.
 - **Shelf:** drag files, links, text or images onto the notch, and out again into any app: a chat, a web page, an editor. Your files are never moved or deleted.
 
@@ -46,7 +46,7 @@ The gear at the top right has eight fonts, eight colours (one follows the window
 - Nothing is approved without a click, and Allow ignores clicks for the first 0.6 seconds.
 - If the app is closed, crashes or sends no clear answer, the helper prints nothing and Claude Code asks in Terminal as usual.
 - Questions, plans and requests over 16,000 bytes can only be answered in Terminal.
-- Events travel over a socket in `~/.blood-notch` that only your user can open. The one thing the app fetches is the current song's cover, from Spotify's own image host.
+- Events travel over a socket in `~/.blood-notch` that only your user can open. The one thing the app fetches is the current song's cover, from Spotify's own image host. Other apps hand their covers to macOS, and Notch reads them from there.
 - Join opens only Google Meet, Zoom and Teams links.
 - A web page can put any words on a drag, so text from a browser is never treated as the path of a file on your Mac.
 - Dragging a file off the shelf always gives a copy or a link, so the original stays where it is.

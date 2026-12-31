@@ -13,7 +13,16 @@ fn State.read(mut s: State, fd: i32) needs { notch.native.Native, std.sys.Net, s
     if !text.ends_with("\n") { return }
     s.conns.insert(fd, std.bytes.Bytes.new())
     let e = std.json.decode<notch.board.Event>(text.trim()) catch { std.json.Bad { .. } => { s.drop_conn(fd); return } }
-    if e.kind == "spotify" { s.track = notch.spotify.parse_track(e.detail); s.track_at = s.now }
+    if e.kind == "spotify" {
+        // Spotify reports when it changes, even while another app is the one playing.
+        if s.source.is_empty() || s.source == notch.spotify.ID { s.track = notch.spotify.parse_track(e.detail); s.track_at = s.now }
+    }
+    else if e.kind == "playing" {
+        let t = notch.playing.parse(e.detail)
+        s.source = t.source.clone()
+        // Spotify's own report says more, and `media.m` has asked for it.
+        if t.source != notch.spotify.ID { s.track = t; s.track_at = s.now }
+    }
     else if e.kind == "day" { s.day = notch.day.parse(e.detail); s.day_at = s.now }
     else if e.kind == "drag" {
         s.dropping = e.detail == "in"

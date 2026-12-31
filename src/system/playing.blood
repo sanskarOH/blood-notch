@@ -1,0 +1,64 @@
+/// What any app is playing, as macOS's Now Playing reports it through `native/media.m`.
+namespace notch.playing
+
+/// What is playing; `running` is false when nothing is.
+@derive(Eq, Show)
+pub struct Track {
+    pub running: bool = false
+    pub playing: bool = false
+    pub title: str = ""
+    pub artist: str = ""
+    /// Which cover to show: a web address for Spotify, `playing:` and a key for any other app.
+    pub art: str = ""
+    pub album: str = ""
+    pub at_ms: u64 = 0
+    pub length_ms: u64 = 0
+    pub shuffle: bool = false
+    pub repeat: bool = false
+    pub volume: u64 = 0
+    /// Only Spotify is asked for these, and it refuses the first two for some songs and accounts.
+    pub can_shuffle: bool = false
+    pub can_repeat: bool = false
+    pub can_volume: bool = false
+    /// The app playing, such as `com.apple.Music`, and its name.
+    pub source: str = ""
+    pub app: str = ""
+}
+
+/// One value per line, in the order `lines_of` in `media.m` writes them.
+pub fn parse(out: str) -> Track {
+    let l = out.lines()
+    if l.len() < 9 { return Track {} }
+    Track {
+        running: true, playing: l[0] == "playing", title: l[1].clone(), artist: l[2].clone(), album: l[3].clone()
+        at_ms: std.num.parse_u64(l[4]) ?? 0, length_ms: std.num.parse_u64(l[5]) ?? 0
+        art: l[6].clone(), source: l[7].clone(), app: l[8].clone()
+    }
+}
+
+/// The Now Playing command for a button's word. Other apps have no shuffle, repeat or volume here.
+pub fn command(verb: str) -> Option<u32> {
+    if verb == "pause" { .Some(1) }
+    else if verb == "playpause" { .Some(2) }
+    else if verb == "next track" { .Some(4) }
+    else if verb == "previous track" { .Some(5) }
+    else { .None }
+}
+
+test "now playing" {
+    let t = parse("playing\nSunset Lover\nPetit Biscuit\nPresence\n61500\n237000\nplaying:5f0f9a450e7da225\ncom.brave.Browser\nBrave Browser")
+    assert t.running && t.playing && t.title == "Sunset Lover" && t.artist == "Petit Biscuit" && t.album == "Presence"
+    assert t.at_ms == 61500 && t.length_ms == 237000 && t.art == "playing:5f0f9a450e7da225"
+    assert t.source == "com.brave.Browser" && t.app == "Brave Browser" && !t.can_volume && !t.can_shuffle
+    // A page may leave out the artist and album.
+    let bare = parse("paused\nA talk\n\n\n0\n0\n\ncom.apple.Safari\nSafari")
+    assert bare.running && !bare.playing && bare.artist.is_empty() && bare.art.is_empty() && bare.app == "Safari"
+    assert !parse("").running
+    assert !parse("playing\nA\nB\n").running
+}
+
+test "buttons" {
+    assert command("playpause") == .Some(2) && command("pause") == .Some(1)
+    assert command("next track") == .Some(4) && command("previous track") == .Some(5)
+    assert command("set shuffling to true") == .None && command("set sound volume to 5") == .None
+}

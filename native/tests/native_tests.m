@@ -4,11 +4,14 @@
 #import "../shelf.m"
 #import "../usage.m"
 #import "../connect.m"
+#import "../media.m"
+#import "../helper/nowplaying.m"
 
 // The rest of the app, which these checks do not reach.
 NSString *notch_socket;
 void notch_tell(NSString *kind, NSString *detail) {}
 NSWindow *notch_window(void) { return nil; }
+void notch_read_spotify(void) {}
 
 static int g_run, g_bad;
 #define CHECK(x) do { g_run++; if (!(x)) { g_bad++; printf("WRONG line %d: %s\n", __LINE__, #x); } } while (0)
@@ -93,6 +96,37 @@ static NSString *reply(NSString *id, int out) {
     return [NSString stringWithFormat:@"{\"type\":\"assistant\",\"message\":{\"id\":\"%@\",\"usage\":{\"input_tokens\":1,\"cache_creation_input_tokens\":10,\"cache_read_input_tokens\":100,\"output_tokens\":%d}}}\n", id, out];
 }
 
+// A web page names what is playing, and must not add lines of its own.
+static void now_playing(void) {
+    NSString *got = lines_of(@{@"playing": @YES, @"title": @"Live\nplaying\npaused", @"artist": @"A\r\nB", @"album": @"", @"at_ms": @61500,
+                               @"length_ms": @237000, @"art_key": @"5f0f", @"source": @"com.brave.Browser", @"app": @"Brave Browser"});
+    CHECK([got isEqualToString:@"playing\nLive playing paused\nA  B\n\n61500\n237000\nplaying:5f0f\ncom.brave.Browser\nBrave Browser"]);
+    CHECK([got componentsSeparatedByString:@"\n"].count == 9);
+    CHECK([lines_of(@{@"title": @7, @"source": @[@"x"], @"playing": @"yes"}) isEqualToString:@""]);
+    CHECK([lines_of(@{}) isEqualToString:@""]);
+    CHECK([lines_of(@{@"title": @"x", @"at_ms": @"lots", @"length_ms": @[@1], @"playing": @"yes"}) isEqualToString:@"paused\nx\n\n\n0\n0\n\n\n"]);
+    NSString *faces = [@"" stringByPaddingToLength:400 withString:@"\U0001F600" startingAtIndex:0];
+    CHECK(field_of(faces).length == 300 && [NSJSONSerialization dataWithJSONObject:@[field_of([@"a" stringByAppendingString:faces])] options:0 error:nil]);
+    CHECK(field_of([@"" stringByPaddingToLength:5000 withString:@"a" startingAtIndex:0]).length == 300);
+    CHECK([field_of([NSString stringWithFormat:@"a%Cb%Cc", (unichar)0x2028, (unichar)0x85]) isEqualToString:@"a b c"]);
+    CHECK([field_of(@"a\tb\x1b[2Jc") isEqualToString:@"a b [2Jc"]);
+}
+
+// A cover must come out as the picture, not as black: drawing into a bitmap macOS cannot draw into
+// fails without a word.
+static void covers(void) {
+    NSBitmapImageRep *red = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:4 pixelsHigh:4 bitsPerSample:8 samplesPerPixel:4
+        hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:32];
+    for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) [red setColor:[NSColor colorWithDeviceRed:1 green:0 blue:0 alpha:1] atX:x y:y];
+    NSData *bmp = [[NSData alloc] initWithBase64EncodedString:bitmap_of([red representationUsingType:NSBitmapImageFileTypePNG properties:@{}]) options:0];
+    const uint8_t *b = bmp.bytes;
+    CHECK(bmp.length == 54 + 360 * 360 * 3 && b[0] == 'B' && b[28] == 24);
+    // Blue, green, red, at the start and the end.
+    CHECK(b[54] < 30 && b[55] < 30 && b[56] > 220);
+    CHECK(b[bmp.length - 3] < 30 && b[bmp.length - 1] > 220);
+    CHECK(bitmap_of([@"not a picture" dataUsingEncoding:NSUTF8StringEncoding]) == nil);
+}
+
 static void token_counts(NSString *dir) {
     NSString *log = [dir stringByAppendingString:@"/abc.jsonl"], *sub = [dir stringByAppendingString:@"/abc/subagents"];
     NSMutableDictionary *logs = [NSMutableDictionary new];
@@ -170,6 +204,8 @@ int main(void) {
         mail_addresses();
         drops(dir);
         token_counts(dir);
+        now_playing();
+        covers();
         connecting(dir);
         [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
         printf("native: %d of %d checks passed\n", g_run - g_bad, g_run);

@@ -21,7 +21,7 @@ void notch_tell(NSString *kind, NSString *detail) {
     close(fd);
 }
 
-static void read_track(void) {
+void notch_read_spotify(void) {
     NSTask *t = [NSTask new];
     t.executableURL = [NSURL fileURLWithPath:g_self];
     t.arguments = @[@"spotify"];
@@ -33,11 +33,11 @@ void notch_watch(const char *socket_path, const char *self_path) {
     g_self = @(self_path);
     NSOperationQueue *q = NSOperationQueue.mainQueue;
     [NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.spotify.client.PlaybackStateChanged" object:nil queue:q
-                                                           usingBlock:^(NSNotification *n) { read_track(); }];
+                                                           usingBlock:^(NSNotification *n) { notch_read_spotify(); }];
     NSNotificationCenter *apps = NSWorkspace.sharedWorkspace.notificationCenter;
     [apps addObserverForName:NSWorkspaceDidTerminateApplicationNotification object:nil queue:q usingBlock:^(NSNotification *n) {
         NSRunningApplication *a = n.userInfo[NSWorkspaceApplicationKey];
-        if ([a.bundleIdentifier isEqualToString:@"com.spotify.client"]) read_track();
+        if ([a.bundleIdentifier isEqualToString:@"com.spotify.client"]) notch_read_spotify();
     }];
     // The new app's window is not always in front yet when the event arrives.
     [apps addObserverForName:NSWorkspaceDidActivateApplicationNotification object:nil queue:q usingBlock:^(NSNotification *n) {
@@ -49,6 +49,7 @@ void notch_watch(const char *socket_path, const char *self_path) {
         if (CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType) < 12) notch_look(true);
     }];
     t.tolerance = 3;
-    read_track();
+    notch_read_spotify();
+    notch_listen([notch_socket.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"playing.bmp"]);
     notch_look(true);
 }
