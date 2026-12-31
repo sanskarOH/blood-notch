@@ -4,6 +4,7 @@
 //   watch        writes a line of JSON each time what is playing changes, and exits with the app
 //   send <n>     sends one command, such as 2 for play or pause
 //   seek <ms>    moves within the song
+//   mode <c> <m> sets shuffle (26) or repeat (25) to mode m: 1 off, 3 songs or all
 #import <AppKit/AppKit.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <ImageIO/ImageIO.h>
@@ -78,6 +79,47 @@ static NSString *text(id s) { return [s isKindOfClass:NSString.class] ? s : @"";
 // A page sets these, so they are kept to 100 days before they become whole milliseconds.
 static uint64_t ms_from(double seconds) { return (uint64_t)(fmin(fmax(0, seconds), 8640000) * 1000); }
 
+enum { REPEAT = 25, SHUFFLE = 26 };
+
+// Now Playing's number for shuffle or repeat: 1 is off, 2 and 3 are ways of being on (albums or songs,
+// one song or all). 0 means the app does not offer it.
+static int mode_in(NSDictionary *options, NSString *key) {
+    id m = [options isKindOfClass:NSDictionary.class] ? options[key] : nil;
+    return [m isKindOfClass:NSNumber.class] && [m intValue] >= 1 && [m intValue] <= 3 ? [m intValue] : 0;
+}
+
+// Calls back once with the playing app's shuffle and repeat modes, read from the commands it offers.
+// An app that never answers gets neither, after a second, so the report still goes out.
+static void modes(void (^then)(int shuffle, int repeat)) {
+    void *(*origin)(void) = mr("MRMediaRemoteGetLocalOrigin");
+    void (*get)(void *, dispatch_queue_t, void (^)(CFArrayRef)) = mr("MRMediaRemoteGetSupportedCommandsForOrigin");
+    int (*command)(void *) = mr("MRMediaRemoteCommandInfoGetCommand");
+    Boolean (*enabled)(void *) = mr("MRMediaRemoteCommandInfoGetEnabled");
+    CFDictionaryRef (*options)(void *) = mr("MRMediaRemoteCommandInfoCopyOptions");
+    if (!origin || !get || !command || !enabled || !options) { then(0, 0); return; }
+    __block BOOL called = NO;
+    void (^once)(int, int) = ^(int shuffle, int repeat) { if (!called) { called = YES; then(shuffle, repeat); } };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ once(0, 0); });
+    get(origin(), dispatch_get_main_queue(), ^(CFArrayRef list) {
+        int shuffle = 0, repeat = 0;
+        for (id info in (__bridge NSArray *)list) {
+            void *i = (__bridge void *)info;
+            if (!enabled(i)) continue;
+            NSDictionary *o = CFBridgingRelease(options(i));
+            if (command(i) == SHUFFLE) shuffle = mode_in(o, @"kMRMediaRemoteCommandInfoShuffleMode");
+            if (command(i) == REPEAT) repeat = mode_in(o, @"kMRMediaRemoteCommandInfoRepeatMode");
+        }
+        once(shuffle, repeat);
+    });
+}
+
+static void write_line(NSDictionary *out) {
+    NSMutableData *line = [[NSJSONSerialization dataWithJSONObject:out options:0 error:nil] mutableCopy];
+    [line appendBytes:"\n" length:1];
+    // The app has gone.
+    if (fwrite(line.bytes, 1, line.length, stdout) != line.length || fflush(stdout) != 0) exit(0);
+}
+
 static void report(void) {
     ((GetInfo)mr("MRMediaRemoteGetNowPlayingInfo"))(dispatch_get_main_queue(), ^(NSDictionary *info) {
         ((GetPid)mr("MRMediaRemoteGetNowPlayingApplicationPID"))(dispatch_get_main_queue(), ^(int pid) {
@@ -102,11 +144,12 @@ static void report(void) {
                     if (bitmap) { out[@"art"] = bitmap; g_art_key = out[@"art_key"]; } else out[@"art_key"] = @"";
                 }
             }
-            if (info.count == 0) out = [NSMutableDictionary new];
-            NSMutableData *line = [[NSJSONSerialization dataWithJSONObject:out options:0 error:nil] mutableCopy];
-            [line appendBytes:"\n" length:1];
-            // The app has gone.
-            if (fwrite(line.bytes, 1, line.length, stdout) != line.length || fflush(stdout) != 0) exit(0);
+            if (info.count == 0) { write_line(@{}); return; }
+            modes(^(int shuffle, int repeat) {
+                out[@"shuffle"] = @(shuffle);
+                out[@"repeat"] = @(repeat);
+                write_line(out);
+            });
         });
     });
 }
@@ -127,7 +170,9 @@ static void watch(void) {
     if (!listen) exit(1);
     listen(dispatch_get_main_queue());
     for (NSString *name in @[@"kMRMediaRemoteNowPlayingInfoDidChangeNotification", @"kMRMediaRemoteNowPlayingApplicationIsPlayingDidChangeNotification",
-                             @"kMRMediaRemoteNowPlayingApplicationDidChangeNotification"])
+                             @"kMRMediaRemoteNowPlayingApplicationDidChangeNotification",
+                             // Shuffle and repeat live in the commands an app offers, not in its info.
+                             @"kMRMediaRemoteSupportedCommandsDidChangeNotification"])
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { soon(); }];
     report();
     CFRunLoopRun();
@@ -148,6 +193,12 @@ void notch_playing(void) {
         if (strcmp(what, "send") == 0 && n >= 0 && n <= 5) {
             Boolean (*send)(int, id) = mr("MRMediaRemoteSendCommand");
             if (send) send((int)n, nil);
+        }
+        if (strcmp(what, "mode") == 0 && (n == SHUFFLE || n == REPEAT) && argc >= 7) {
+            long long m = strtoll(argv[6], NULL, 10);
+            Boolean (*send)(int, id) = mr("MRMediaRemoteSendCommand");
+            CFStringRef *key = mr(n == SHUFFLE ? "kMRMediaRemoteOptionShuffleMode" : "kMRMediaRemoteOptionRepeatMode");
+            if (send && key && m >= 1 && m <= 3) send((int)n, @{(__bridge NSString *)*key: @(m)});
         }
         if (strcmp(what, "seek") == 0 && n >= 0) {
             void (*seek)(double) = mr("MRMediaRemoteSetElapsedTime");

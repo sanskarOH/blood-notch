@@ -16,7 +16,8 @@ pub struct Track {
     pub shuffle: bool = false
     pub repeat: bool = false
     pub volume: u64 = 0
-    /// Only Spotify is asked for these, and it refuses the first two for some songs and accounts.
+    /// Whether the app offers shuffle and repeat: Spotify says so itself, other apps through Now Playing.
+    /// Only Spotify has a volume of its own.
     pub can_shuffle: bool = false
     pub can_repeat: bool = false
     pub can_volume: bool = false
@@ -29,19 +30,34 @@ pub struct Track {
 pub fn parse(out: str) -> Track {
     let l = out.lines()
     if l.len() < 9 { return Track {} }
+    // Empty when the app does not offer it, and then the line may be missing altogether.
+    let shuffle = if l.len() > 9 { l[9].clone() } else { "" }
+    let repeat = if l.len() > 10 { l[10].clone() } else { "" }
     Track {
         running: true, playing: l[0] == "playing", title: l[1].clone(), artist: l[2].clone(), album: l[3].clone()
         at_ms: std.num.parse_u64(l[4]) ?? 0, length_ms: std.num.parse_u64(l[5]) ?? 0
         art: l[6].clone(), source: l[7].clone(), app: l[8].clone()
+        shuffle: shuffle == "on", can_shuffle: shuffle == "on" || shuffle == "off"
+        repeat: repeat == "on", can_repeat: repeat == "on" || repeat == "off"
     }
 }
 
-/// The Now Playing command for a button's word. Other apps have no shuffle, repeat or volume here.
+/// The Now Playing command for a button's word. Shuffle and repeat go by `mode`, and volume is Spotify's alone.
 pub fn command(verb: str) -> Option<u32> {
     if verb == "pause" { .Some(1) }
     else if verb == "playpause" { .Some(2) }
     else if verb == "next track" { .Some(4) }
     else if verb == "previous track" { .Some(5) }
+    else { .None }
+}
+
+/// The Now Playing command and mode for the shuffle and repeat buttons' words: 26 shuffle, 25 repeat; 1 off,
+/// 3 on, which is every song for shuffle and the whole list for repeat.
+pub fn mode(verb: str) -> Option<(u32, u32)> {
+    if verb == "set shuffling to true" { .Some((26, 3)) }
+    else if verb == "set shuffling to false" { .Some((26, 1)) }
+    else if verb == "set repeating to true" { .Some((25, 3)) }
+    else if verb == "set repeating to false" { .Some((25, 1)) }
     else { .None }
 }
 
@@ -57,8 +73,24 @@ test "now playing" {
     assert !parse("playing\nA\nB\n").running
 }
 
+test "shuffle and repeat" {
+    let t = parse("playing\nA\nB\nC\n0\n0\n\ncom.apple.Music\nMusic\non\noff")
+    assert t.can_shuffle && t.shuffle && t.can_repeat && !t.repeat
+    // A browser offers neither, so both lines are empty or missing, and both buttons stay off.
+    let web = parse("playing\nA\nB\n\n0\n0\n\ncom.brave.Browser\nBrave Browser\n\n")
+    assert !web.can_shuffle && !web.shuffle && !web.can_repeat && !web.repeat
+    let old = parse("playing\nA\nB\n\n0\n0\n\ncom.apple.Safari\nSafari")
+    assert !old.can_shuffle && !old.can_repeat
+    // Anything but the two words offers nothing.
+    let odd = parse("playing\nA\nB\n\n0\n0\n\nx\nX\nyes\n3")
+    assert !odd.can_shuffle && !odd.can_repeat
+}
+
 test "buttons" {
     assert command("playpause") == .Some(2) && command("pause") == .Some(1)
     assert command("next track") == .Some(4) && command("previous track") == .Some(5)
     assert command("set shuffling to true") == .None && command("set sound volume to 5") == .None
+    assert mode("set shuffling to true") == .Some((26, 3)) && mode("set shuffling to false") == .Some((26, 1))
+    assert mode("set repeating to true") == .Some((25, 3)) && mode("set repeating to false") == .Some((25, 1))
+    assert mode("playpause") == .None && mode("set sound volume to 5") == .None
 }

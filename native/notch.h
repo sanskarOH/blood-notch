@@ -28,6 +28,7 @@ void notch_watch(const char *socket_path, const char *self_path);
 
 // media.m
 void notch_media(uint32_t command);
+void notch_mode(uint32_t command, uint32_t mode);
 void notch_seek(uint64_t ms);
 
 // connect.m

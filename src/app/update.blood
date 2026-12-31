@@ -105,6 +105,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { notch.native.
 fn State.control(mut s: State, verb: str) needs { notch.native.Native, std.sys.Process } {
     if s.track.source == notch.spotify.ID { notch.spotify.tell(verb) }
     else if notch.playing.command(verb) is .Some(n) { notch.native.Native.media(n) }
+    else if notch.playing.mode(verb) is .Some((command, mode)) { notch.native.Native.mode(command, mode) }
     // Spotify announces a new song or a pause, but not these.
     if verb == "playpause" { s.track.at_ms = s.song_ms(); s.track_at = s.now; s.track.playing = !s.track.playing }
     if verb == "pause" { s.track.at_ms = s.song_ms(); s.track_at = s.now; s.track.playing = false }

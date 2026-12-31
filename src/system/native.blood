@@ -18,6 +18,8 @@ pub extern service Native {
     fn usage(@ptr log: [u8]) = "notch_usage"
     /// A Now Playing command: 1 pause, 2 play or pause, 4 next, 5 previous. See `notch.playing.command`.
     fn media(command: u32) = "notch_media"
+    /// Shuffle (26) or repeat (25) to a mode: 1 off, 3 on. See `notch.playing.mode`.
+    fn mode(command: u32, mode: u32) = "notch_mode"
     fn seek(ms: u64) = "notch_seek"
     /// `act` is 0 to look, 1 to turn on, 2 to turn off. See `Link` for what `connect` returns.
     fn connect(act: u32) -> i32 = "notch_connect"

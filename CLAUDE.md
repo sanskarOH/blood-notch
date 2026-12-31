@@ -89,7 +89,7 @@ Everything that happens outside reaches the app one way: a line of JSON on the s
 |---|---|---|
 | A Claude Code hook name, such as `Stop` | `hook.blood` | The prompt or what the tool would do |
 | `spotify` | `notch spotify` | 12 lines, read by `parse_track` |
-| `playing` | `media.m` | 9 lines, read by `notch.playing.parse`. Empty when nothing plays |
+| `playing` | `media.m` | 11 lines, read by `notch.playing.parse`; the last two are shuffle and repeat, empty when the app does not offer them. Empty when nothing plays |
 | `day` | `calendar.m` | Access, battery, then a tab-separated meeting per line, read by `day.parse` |
 | `colour` | `colour.m` | Red, green, blue on three lines |
 | `usage` | `usage.m` | Session, then input, cache write, cache read and output tokens, one a line |
@@ -166,6 +166,7 @@ Changing one of these is a security or privacy change. Say so in the pull reques
 - macOS thinks `.ts` files are video. Some apps rename them for that reason; the shelf passes on the right name.
 - Setting the position in Spotify also starts the song, so `seek` pauses it again.
 - Since macOS 15.4 only Apple's own programs may read Now Playing or send it commands; others get nothing and no error. So `media.m` runs `helper/nowplaying.m` inside `/usr/bin/perl`. The script is fixed and what to do goes in as arguments. One helper watches for as long as the app runs, and each button starts another for a moment. If Apple closes this, the helper reports nothing and Spotify works as before.
+- An app's shuffle and repeat are not in its Now Playing info but in the commands it offers (25 and 26), which the helper reads with each report. Browsers offer neither.
 - Spotify shows in Now Playing too, but its own report has shuffle, repeat and volume, so a `playing` event from Spotify only sets `State.source`, and `media.m` asks Spotify instead.
 
 ## Testing by hand

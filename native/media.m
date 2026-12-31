@@ -42,6 +42,13 @@ static NSString *ms_of(id n) {
     return [NSString stringWithFormat:@"%llu", ms];
 }
 
+// Shuffle or repeat as the app reads it: empty when the app does not offer it. Now Playing's 2 and 3 are
+// both ways of being on.
+static NSString *mode_of(id m) {
+    if (![m isKindOfClass:NSNumber.class] || [m intValue] < 1 || [m intValue] > 3) return @"";
+    return [m intValue] == 1 ? @"off" : @"on";
+}
+
 // The lines `notch.playing.parse` reads, or nothing when nothing is playing.
 static NSString *lines_of(NSDictionary *d) {
     NSString *source = field_of(d[@"source"]);
@@ -52,7 +59,7 @@ static NSString *lines_of(NSDictionary *d) {
     BOOL playing = [d[@"playing"] isKindOfClass:NSNumber.class] && [d[@"playing"] boolValue];
     return [@[playing ? @"playing" : @"paused", field_of(d[@"title"]), field_of(d[@"artist"]), field_of(d[@"album"]),
               ms_of(d[@"at_ms"]), ms_of(d[@"length_ms"]), art.length ? [@"playing:" stringByAppendingString:art] : @"",
-              source, field_of(d[@"app"])] componentsJoinedByString:@"\n"];
+              source, field_of(d[@"app"]), mode_of(d[@"shuffle"]), mode_of(d[@"repeat"])] componentsJoinedByString:@"\n"];
 }
 
 static void heard(NSData *line) {
@@ -103,6 +110,17 @@ void notch_listen(NSString *cover) {
 void notch_media(uint32_t command) {
     if (command > 5) return;
     [helper(@[@"send", [NSString stringWithFormat:@"%u", command]]) launchAndReturnError:nil];
+}
+
+// What the helper is told for shuffle (26) or repeat (25), or nil for anything else.
+static NSArray<NSString *> *mode_args(uint32_t command, uint32_t mode) {
+    if ((command != 25 && command != 26) || mode < 1 || mode > 3) return nil;
+    return @[@"mode", [NSString stringWithFormat:@"%u", command], [NSString stringWithFormat:@"%u", mode]];
+}
+
+void notch_mode(uint32_t command, uint32_t mode) {
+    NSArray *args = mode_args(command, mode);
+    if (args) [helper(args) launchAndReturnError:nil];
 }
 
 void notch_seek(uint64_t ms) {

@@ -103,11 +103,11 @@ static NSString *reply(NSString *id, int out) {
 static void now_playing(void) {
     NSString *got = lines_of(@{@"playing": @YES, @"title": @"Live\nplaying\npaused", @"artist": @"A\r\nB", @"album": @"", @"at_ms": @61500,
                                @"length_ms": @237000, @"art_key": @"5f0f", @"source": @"com.brave.Browser", @"app": @"Brave Browser"});
-    CHECK([got isEqualToString:@"playing\nLive playing paused\nA  B\n\n61500\n237000\nplaying:5f0f\ncom.brave.Browser\nBrave Browser"]);
-    CHECK([got componentsSeparatedByString:@"\n"].count == 9);
+    CHECK([got isEqualToString:@"playing\nLive playing paused\nA  B\n\n61500\n237000\nplaying:5f0f\ncom.brave.Browser\nBrave Browser\n\n"]);
+    CHECK([got componentsSeparatedByString:@"\n"].count == 11);
     CHECK([lines_of(@{@"title": @7, @"source": @[@"x"], @"playing": @"yes"}) isEqualToString:@""]);
     CHECK([lines_of(@{}) isEqualToString:@""]);
-    CHECK([lines_of(@{@"title": @"x", @"at_ms": @"lots", @"length_ms": @[@1], @"playing": @"yes"}) isEqualToString:@"paused\nx\n\n\n0\n0\n\nunknown\n"]);
+    CHECK([lines_of(@{@"title": @"x", @"at_ms": @"lots", @"length_ms": @[@1], @"playing": @"yes"}) isEqualToString:@"paused\nx\n\n\n0\n0\n\nunknown\n\n\n"]);
     // Times a page sets are kept to 100 days, here and in the helper, so `song_ms` cannot overflow.
     CHECK([lines_of(@{@"title": @"x", @"at_ms": @(UINT64_MAX), @"length_ms": @(-5)}) hasPrefix:@"paused\nx\n\n\n8640000000\n0\n"]);
     CHECK([lines_of(@{@"title": @"x", @"at_ms": @(NAN), @"length_ms": @1e300}) hasPrefix:@"paused\nx\n\n\n0\n8640000000\n"]);
@@ -120,6 +120,24 @@ static void now_playing(void) {
     CHECK(field_of([@"" stringByPaddingToLength:5000 withString:@"a" startingAtIndex:0]).length == 300);
     CHECK([field_of([NSString stringWithFormat:@"a%Cb%Cc", (unichar)0x2028, (unichar)0x85]) isEqualToString:@"a b c"]);
     CHECK([field_of(@"a\tb\x1b[2Jc") isEqualToString:@"a b [2Jc"]);
+}
+
+// Shuffle and repeat are on, off, or not offered; and the helper is only ever told a mode it knows.
+static void shuffle_and_repeat(void) {
+    NSArray *(^last_two)(NSDictionary *) = ^(NSDictionary *d) {
+        NSArray *l = [lines_of(d) componentsSeparatedByString:@"\n"];
+        return [l subarrayWithRange:NSMakeRange(l.count - 2, 2)];
+    };
+    CHECK([last_two(@{@"title": @"x", @"shuffle": @1, @"repeat": @3}) isEqualToArray:(@[@"off", @"on"])]);
+    CHECK([last_two(@{@"title": @"x", @"shuffle": @2, @"repeat": @2}) isEqualToArray:(@[@"on", @"on"])]);
+    CHECK([last_two(@{@"title": @"x", @"shuffle": @0, @"repeat": @4}) isEqualToArray:(@[@"", @""])]);
+    CHECK([last_two(@{@"title": @"x", @"shuffle": @"on", @"repeat": @(-1)}) isEqualToArray:(@[@"", @""])]);
+    CHECK([mode_args(26, 3) isEqualToArray:(@[@"mode", @"26", @"3"])] && [mode_args(25, 1) isEqualToArray:(@[@"mode", @"25", @"1"])]);
+    CHECK(!mode_args(2, 3) && !mode_args(26, 0) && !mode_args(25, 4) && !mode_args(UINT32_MAX, 1));
+    // What the helper reads from an app's command options.
+    CHECK(mode_in(@{@"k": @1}, @"k") == 1 && mode_in(@{@"k": @3}, @"k") == 3);
+    CHECK(mode_in(@{@"k": @0}, @"k") == 0 && mode_in(@{@"k": @4}, @"k") == 0 && mode_in(@{@"k": @"3"}, @"k") == 0);
+    CHECK(mode_in(@{}, @"k") == 0 && mode_in(nil, @"k") == 0 && mode_in((NSDictionary *)@[@1], @"k") == 0);
 }
 
 // Spotify is asked only when nothing plays or when it is the app playing, and a helper that stops says so.
@@ -242,6 +260,7 @@ int main(void) {
         token_counts(dir);
         now_playing();
         asking_spotify();
+        shuffle_and_repeat();
         covers();
         connecting(dir);
         [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
