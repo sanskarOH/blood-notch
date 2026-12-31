@@ -141,7 +141,7 @@ Changing one of these is a security or privacy change. Say so in the pull reques
 - **Ask late.** Screen Recording and the calendar are asked for only by a click. Spotify is asked about when it is running, Terminal when a tab is opened.
 - **Screen pictures stay in memory.** `colour.m` keeps one colour.
 - **Only numbers leave a log.** `usage.m` reads whole conversations but passes on nothing but token counts.
-- **Players are named by strangers.** A web page chooses the title and cover of what plays. `field_of` in `media.m` makes each field one line, and covers are decoded in the helper, never in the app.
+- **Players are named by strangers.** A web page chooses the title, times and cover of what plays. `field_of` in `media.m` makes each field one line of at most 300 characters, times are kept to 100 days so `song_ms` cannot overflow, and covers are decoded in the helper, never in the app, and only up to 4096 a side.
 - **No shell code from data.** `process.start` passes arguments as they are. Text from outside must not go into an AppleScript string.
 
 ## Adding something

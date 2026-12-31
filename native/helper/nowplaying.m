@@ -29,11 +29,19 @@ static NSString *key_of(NSData *d) {
 
 // The cover as the small bitmap `notch.picture.read_bmp` reads. A web page chooses this picture, so it
 // is decoded here and never in the app.
+static bool fits(CGImageSourceRef source) {
+    NSDictionary *p = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
+    NSNumber *w = p[(__bridge NSString *)kCGImagePropertyPixelWidth], *h = p[(__bridge NSString *)kCGImagePropertyPixelHeight];
+    return [w isKindOfClass:NSNumber.class] && [h isKindOfClass:NSNumber.class] && w.integerValue > 0 && h.integerValue > 0
+        && w.integerValue <= 4096 && h.integerValue <= 4096;
+}
+
 // Drawn at 32 bits, which is the least macOS draws into, then written out at 24 bits, top row first.
 static NSString *bitmap_of(NSData *d) {
     enum { SIDE = 360, ROW = SIDE * 3 };
     CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)d, NULL);
-    CGImageRef image = source ? CGImageSourceCreateImageAtIndex(source, 0, NULL) : NULL;
+    // A small file can hold a huge picture, so its size is read before it is decoded.
+    CGImageRef image = source && fits(source) ? CGImageSourceCreateImageAtIndex(source, 0, NULL) : NULL;
     if (source) CFRelease(source);
     if (!image) return nil;
     CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -67,6 +75,8 @@ static NSString *bitmap_of(NSData *d) {
 
 static double number(id n) { return [n isKindOfClass:NSNumber.class] && isfinite([n doubleValue]) ? [n doubleValue] : 0; }
 static NSString *text(id s) { return [s isKindOfClass:NSString.class] ? s : @""; }
+// A page sets these, so they are kept to 100 days before they become whole milliseconds.
+static uint64_t ms_from(double seconds) { return (uint64_t)(fmin(fmax(0, seconds), 8640000) * 1000); }
 
 static void report(void) {
     ((GetInfo)mr("MRMediaRemoteGetNowPlayingInfo"))(dispatch_get_main_queue(), ^(NSDictionary *info) {
@@ -80,7 +90,7 @@ static void report(void) {
             NSMutableDictionary *out = [@{
                 @"title": text(info[@"kMRMediaRemoteNowPlayingInfoTitle"]), @"artist": text(info[@"kMRMediaRemoteNowPlayingInfoArtist"]),
                 @"album": text(info[@"kMRMediaRemoteNowPlayingInfoAlbum"]), @"playing": @(rate > 0),
-                @"at_ms": @((uint64_t)(fmax(0, at) * 1000)), @"length_ms": @((uint64_t)(fmax(0, number(info[@"kMRMediaRemoteNowPlayingInfoDuration"])) * 1000)),
+                @"at_ms": @(ms_from(at)), @"length_ms": @(ms_from(number(info[@"kMRMediaRemoteNowPlayingInfoDuration"]))),
                 @"source": text(app.bundleIdentifier), @"app": text(app.localizedName), @"art_key": @"",
             } mutableCopy];
             NSData *art = info[@"kMRMediaRemoteNowPlayingInfoArtworkData"];

@@ -9,9 +9,12 @@
 
 // The rest of the app, which these checks do not reach.
 NSString *notch_socket;
-void notch_tell(NSString *kind, NSString *detail) {}
+// What the checks of media.m look at: the last event sent, and how often Spotify was asked.
+static NSString *g_told_kind, *g_told;
+static int g_spotify_asked;
+void notch_tell(NSString *kind, NSString *detail) { g_told_kind = kind; g_told = detail; }
 NSWindow *notch_window(void) { return nil; }
-void notch_read_spotify(void) {}
+void notch_read_spotify(void) { g_spotify_asked++; }
 
 static int g_run, g_bad;
 #define CHECK(x) do { g_run++; if (!(x)) { g_bad++; printf("WRONG line %d: %s\n", __LINE__, #x); } } while (0)
@@ -104,12 +107,42 @@ static void now_playing(void) {
     CHECK([got componentsSeparatedByString:@"\n"].count == 9);
     CHECK([lines_of(@{@"title": @7, @"source": @[@"x"], @"playing": @"yes"}) isEqualToString:@""]);
     CHECK([lines_of(@{}) isEqualToString:@""]);
-    CHECK([lines_of(@{@"title": @"x", @"at_ms": @"lots", @"length_ms": @[@1], @"playing": @"yes"}) isEqualToString:@"paused\nx\n\n\n0\n0\n\n\n"]);
+    CHECK([lines_of(@{@"title": @"x", @"at_ms": @"lots", @"length_ms": @[@1], @"playing": @"yes"}) isEqualToString:@"paused\nx\n\n\n0\n0\n\nunknown\n"]);
+    // Times a page sets are kept to 100 days, here and in the helper, so `song_ms` cannot overflow.
+    CHECK([lines_of(@{@"title": @"x", @"at_ms": @(UINT64_MAX), @"length_ms": @(-5)}) hasPrefix:@"paused\nx\n\n\n8640000000\n0\n"]);
+    CHECK([lines_of(@{@"title": @"x", @"at_ms": @(NAN), @"length_ms": @1e300}) hasPrefix:@"paused\nx\n\n\n0\n8640000000\n"]);
+    CHECK(ms_from(61.5) == 61500 && ms_from(1e300) == 8640000000ULL && ms_from(INFINITY) == 8640000000ULL && ms_from(-1) == 0 && ms_from(NAN) == 0);
     NSString *faces = [@"" stringByPaddingToLength:400 withString:@"\U0001F600" startingAtIndex:0];
     CHECK(field_of(faces).length == 300 && [NSJSONSerialization dataWithJSONObject:@[field_of([@"a" stringByAppendingString:faces])] options:0 error:nil]);
+    CHECK(field_of([@"a" stringByAppendingString:faces]).length == 299);
+    // One letter can carry any number of accents, and the cap still holds.
+    CHECK(field_of([@"a" stringByPaddingToLength:60001 withString:@"\u0301" startingAtIndex:0]).length == 300);
     CHECK(field_of([@"" stringByPaddingToLength:5000 withString:@"a" startingAtIndex:0]).length == 300);
     CHECK([field_of([NSString stringWithFormat:@"a%Cb%Cc", (unichar)0x2028, (unichar)0x85]) isEqualToString:@"a b c"]);
     CHECK([field_of(@"a\tb\x1b[2Jc") isEqualToString:@"a b [2Jc"]);
+}
+
+// Spotify is asked only when nothing plays or when it is the app playing, and a helper that stops says so.
+static void asking_spotify(void) {
+    NSData *(^json)(NSDictionary *) = ^(NSDictionary *d) { return [NSJSONSerialization dataWithJSONObject:d options:0 error:nil]; };
+    g_spotify_asked = 0;
+    heard(json(@{@"title": @"A talk", @"playing": @YES}));
+    CHECK(g_spotify_asked == 0 && [g_told_kind isEqualToString:@"playing"] && [[g_told componentsSeparatedByString:@"\n"][7] isEqualToString:@"unknown"]);
+    heard(json(@{@"title": @"A song", @"source": @"com.apple.Music"}));
+    CHECK(g_spotify_asked == 0);
+    heard(json(@{@"title": @"A song", @"source": @"com.spotify.client"}));
+    CHECK(g_spotify_asked == 1);
+    heard(json(@{}));
+    CHECK(g_spotify_asked == 2 && [g_told isEqualToString:@""]);
+    g_told = @"stale";
+    helper_gone();
+    CHECK(g_spotify_asked == 3 && [g_told_kind isEqualToString:@"playing"] && [g_told isEqualToString:@""]);
+}
+
+static NSData *png_of(int w, int h) {
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h bitsPerSample:8 samplesPerPixel:4
+        hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:32];
+    return [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
 }
 
 // A cover must come out as the picture, not as black: drawing into a bitmap macOS cannot draw into
@@ -125,6 +158,9 @@ static void covers(void) {
     CHECK(b[54] < 30 && b[55] < 30 && b[56] > 220);
     CHECK(b[bmp.length - 3] < 30 && b[bmp.length - 1] > 220);
     CHECK(bitmap_of([@"not a picture" dataUsingEncoding:NSUTF8StringEncoding]) == nil);
+    // A small file can hold a huge picture, so anything over 4096 a side is refused before it is decoded.
+    CHECK(bitmap_of(png_of(4096, 1)) != nil);
+    CHECK(bitmap_of(png_of(4097, 1)) == nil && bitmap_of(png_of(1, 4097)) == nil);
 }
 
 static void token_counts(NSString *dir) {
@@ -205,6 +241,7 @@ int main(void) {
         drops(dir);
         token_counts(dir);
         now_playing();
+        asking_spotify();
         covers();
         connecting(dir);
         [NSFileManager.defaultManager removeItemAtPath:dir error:nil];

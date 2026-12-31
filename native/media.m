@@ -26,18 +26,28 @@ static NSString *field_of(id s) {
     [breaks formUnionWithCharacterSet:NSCharacterSet.controlCharacterSet];
     NSArray *parts = [s componentsSeparatedByCharactersInSet:breaks];
     NSString *line = [[parts componentsJoinedByString:@" "] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-    // Cut between letters, never inside one, or the event would not encode.
-    return line.length > 300 ? [line substringWithRange:[line rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, 300)]] : line;
+    if (line.length <= 300) return line;
+    // Never between the halves of a pair, or the event would not encode. A letter may lose its accents.
+    return [line substringToIndex:CFStringIsSurrogateLowCharacter([line characterAtIndex:300]) ? 299 : 300];
 }
 
+// A page sets these times. Capped at 100 days, so that adding to one in `song_ms` cannot overflow.
+static const unsigned long long MAX_MS = 8640000000ULL;
+
+// Compared as numbers: `doubleValue` gives -1 for the largest unsigned one.
 static NSString *ms_of(id n) {
-    return [NSString stringWithFormat:@"%llu", [n isKindOfClass:NSNumber.class] ? [n unsignedLongLongValue] : 0];
+    unsigned long long ms = 0;
+    if ([n isKindOfClass:NSNumber.class] && !isnan([n doubleValue]) && [n compare:@0] == NSOrderedDescending)
+        ms = [n compare:@(MAX_MS)] == NSOrderedDescending ? MAX_MS : [n unsignedLongLongValue];
+    return [NSString stringWithFormat:@"%llu", ms];
 }
 
 // The lines `notch.playing.parse` reads, or nothing when nothing is playing.
 static NSString *lines_of(NSDictionary *d) {
     NSString *source = field_of(d[@"source"]);
     if (source.length == 0 && field_of(d[@"title"]).length == 0) return @"";
+    // Without an id the app would take this for nothing playing, and let Spotify's report replace it.
+    if (source.length == 0) source = @"unknown";
     NSString *art = field_of(d[@"art_key"]);
     BOOL playing = [d[@"playing"] isKindOfClass:NSNumber.class] && [d[@"playing"] boolValue];
     return [@[playing ? @"playing" : @"paused", field_of(d[@"title"]), field_of(d[@"artist"]), field_of(d[@"album"]),
@@ -51,11 +61,15 @@ static void heard(NSData *line) {
     // Saved before the event, so the app finds it when the event names it.
     NSData *cover = [d[@"art"] isKindOfClass:NSString.class] ? [[NSData alloc] initWithBase64EncodedString:d[@"art"] options:0] : nil;
     if (cover) [cover writeToFile:g_cover atomically:YES];
-    notch_tell(@"playing", lines_of(d));
-    // Spotify says more about itself than Now Playing does, so the app asks it too.
-    NSString *source = field_of(d[@"source"]);
-    if (source.length == 0 || [source isEqualToString:@"com.spotify.client"]) notch_read_spotify();
+    NSString *lines = lines_of(d);
+    notch_tell(@"playing", lines);
+    // Spotify says more about itself than Now Playing does, so the app asks it too, and asks it when nothing
+    // else plays, as it may be paused.
+    if (lines.length == 0 || [field_of(d[@"source"]) isEqualToString:@"com.spotify.client"]) notch_read_spotify();
 }
+
+// Sent when the helper stops, so the app no longer waits on an app it can no longer hear.
+static void helper_gone(void) { heard([@"{}" dataUsingEncoding:NSUTF8StringEncoding]); }
 
 void notch_listen(NSString *cover) {
     g_cover = cover;
@@ -66,7 +80,11 @@ void notch_listen(NSString *cover) {
     NSMutableData *got = [NSMutableData new];
     out.fileHandleForReading.readabilityHandler = ^(NSFileHandle *h) {
         NSData *more = h.availableData;
-        if (more.length == 0) { h.readabilityHandler = nil; return; }
+        if (more.length == 0) {
+            h.readabilityHandler = nil;
+            dispatch_async(dispatch_get_main_queue(), ^{ helper_gone(); });
+            return;
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             [got appendData:more];
             // One cover is about half a megabyte; anything far over that is not the helper speaking.
