@@ -11,7 +11,7 @@ Your Mac's notch, showing what your Claude Code sessions are doing. Allow or den
 
 ## Install
 
-**[Download Notch 0.1.3](https://github.com/shashwatjha17/blood-notch/releases/download/v0.1.3/Notch-0.1.3.dmg)** (2.8 MB), or see [all releases](https://github.com/shashwatjha17/blood-notch/releases).
+**[Download Notch 0.1.3](https://github.com/shashwatjha17/blood-notch/releases/download/v0.1.3/Notch-0.1.3.dmg)** (3.6 MB), or see [all releases](https://github.com/shashwatjha17/blood-notch/releases).
 
 This fork adds music and video from any app to the Music tab. The original project is [sanskarOH/blood-notch](https://github.com/sanskarOH/blood-notch).
 

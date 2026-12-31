@@ -74,7 +74,7 @@ native/                  Objective-C, one file per feature
   connect.m              adds Notch to Claude Code's settings and takes it out; opening at login
   session.m              ends a session, finds a terminal, copies text
   tests/native_tests.m   checks for calendar.m, shelf.m, usage.m, connect.m, media.m and the helper
-resources/               Info.plist, the icon and the fonts
+resources/               Info.plist, the icon, the fonts, and dmg/: the disk image's background and its drawing code
 docs/                    README pictures, all of made-up data
 .github/                 issue forms, and the tests that run on each push
 ```
@@ -183,7 +183,7 @@ It draws over the notch you already have. Quit it by its process id. The automat
 
 ## Releasing
 
-Raise both versions in `resources/Info.plist` and the one in `package.blood`, run `./release.sh`, open the disk image and try the app from it, then attach the `.dmg` and `.sha256` to a GitHub release tagged `v<version>`. The app is not notarised, so macOS stops it on first opening. The README tells people what to do.
+Raise both versions in `resources/Info.plist` and the one in `package.blood`, run `./release.sh` (eject any disk called Notch first; macOS asks once to let it control Finder, which lays out the disk's window), open the disk image and try the app from it, then attach the `.dmg` and `.sha256` to a GitHub release tagged `v<version>`. The app is not notarised, so macOS stops it on first opening. The README tells people what to do.
 
 ## Style
 
