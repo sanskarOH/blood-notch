@@ -18,7 +18,7 @@ fn app() -> u8 needs { std.sys.Host, ui.WindowHost, notch.native.Native } fails 
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     let s = State {
-        board: notch.board.Board {}, track: notch.spotify.Track {}, listener
+        board: notch.board.Board {}, track: notch.playing.Track {}, listener
         conns: Map.new(), now: std.sys.Clock.now(), pointer: Atomic.new(false), asked: Atomic.new(0), exact: Atomic.new(false)
     }
     let gone: Option<str> = try std.sys.Fs.read_text(notch.paths.removed_meetings())
@@ -102,7 +102,7 @@ fn State.follow_pointer(mut s: State, program: str) needs { notch.native.Native,
     s.hover = !s.shut && s.entered > 0 && s.now >= s.entered + s.settings.dwell_ns()
     // Seeking in Spotify sends no event, so the song is read again as the panel opens.
     if s.hover && !was {
-        notch.process.start(program, ["spotify"])
+        if s.source.is_empty() || s.source == notch.spotify.ID { notch.process.start(program, ["spotify"]) }
         if !(s.view() is .Heads) { notch.native.Native.day(0) }
     }
     if !s.hover { s.menu = "" }

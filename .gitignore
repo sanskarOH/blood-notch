@@ -8,3 +8,4 @@
 *.obj
 /notch
 /build/
+.DS_Store

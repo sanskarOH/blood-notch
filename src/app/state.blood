@@ -16,7 +16,9 @@ enum View { Idle, Alert, Request, Heads, Panel }
 
 struct State {
     board: notch.board.Board
-    track: notch.spotify.Track
+    track: notch.playing.Track
+    /// The app macOS says is playing, or nothing until the helper in `media.m` says, or if it cannot.
+    source: str = ""
     listener: i32
     settings: notch.settings.Settings = notch.settings.Settings {}
     /// The font last handed to Blood.
