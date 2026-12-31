@@ -11,9 +11,13 @@ Your Mac's notch, showing what your Claude Code sessions are doing. Allow or den
 
 ## Install
 
-You need a Mac with Apple silicon and macOS 15 or later. It has only been run on macOS 26.4, on a Mac with a camera notch.
+**[Download Notch 0.1.3](https://github.com/shashwatjha17/blood-notch/releases/download/v0.1.3/Notch-0.1.3.dmg)** (2.8 MB), or see [all releases](https://github.com/shashwatjha17/blood-notch/releases).
 
-1. Download `Notch-<version>.dmg` from [Releases](https://github.com/sanskarOH/blood-notch/releases), open it, and drag Notch to Applications.
+This fork adds music and video from any app to the Music tab. The original project is [sanskarOH/blood-notch](https://github.com/sanskarOH/blood-notch).
+
+You need a Mac with Apple silicon and macOS 15 or later. It has been run on macOS 26.4 and 27.2, on a Mac with a camera notch.
+
+1. Download `Notch-0.1.3.dmg` from the link above, open it, and drag Notch to Applications.
 2. Open Notch. macOS stops it the first time, because the app is not registered with Apple. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
 3. Hover over the notch and click **Connect**.
 
